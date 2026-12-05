@@ -899,3 +899,26 @@ test('step input with tuplet steps creates, keeps and removes tuplet ranges in o
   run('DrumService.clear(g.id);');
   assert.equal(run('tups()'), '[]');
 });
+
+test('song sections persist, duplicate and rename independently with undo', () => {
+  const run = load(['Domain','Store','HistoryService','SequenceService','GroupService','Yaml','SequenceMapper']);
+  run(`const Transport={running:()=>false};
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    Store.apply({groups:[],activeId:null});
+    SequenceService.addGroup('Aメロ');
+    const a=Store.findGroup(Store.getState().activeId);
+    SequenceService.addGroup('Aメロ');
+    SequenceService.addGroup('Bメロ');
+    GroupService.renameSection(0,'イントロ');
+    const restored=SequenceMapper.toEntity(Yaml.parse(Yaml.stringify(SequenceMapper.toDto(
+      Domain.makeSequence({groups:Store.getState().groups})
+    )))).sequence;`);
+  assert.equal(run('JSON.stringify(restored.groups.map(g=>g.section))'),'["イントロ","イントロ","Bメロ"]');
+  assert.equal(run('Domain.cloneGroup(a).section'),'イントロ');
+  run('HistoryService.undo()');
+  assert.equal(run('Store.getState().groups[0].section'),'Aメロ');
+  assert.equal(run('Store.getState().groups[2].section'),'Bメロ');
+  run(`GroupService.setSection(Store.getState().groups[0].id,'サビ');`);
+  assert.equal(run('Store.getState().groups[0].section'),'サビ');
+  assert.equal(run('SequenceMapper.toEntity({groups:[{pattern:["4/4"]}]}).sequence.groups[0].section'),'');
+});
