@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 が対応するOSを固定（ubuntu-latest の更新でブラウザ導入が失敗しないように）。
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
