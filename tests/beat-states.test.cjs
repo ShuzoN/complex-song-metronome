@@ -6,6 +6,8 @@ const html = fs.readFileSync(require('node:path').join(__dirname, '../index.html
 
 function load(names = ['Domain', 'Yaml', 'SequenceMapper', 'PatternService', 'SoundGateway']) {
   const context = vm.createContext({});
+  // Domain.makeGroup がドラムの打点を正規化するため、DrumDomain は常に先に読む
+  if (!names.includes('DrumDomain')) names = ['DrumDomain', ...names];
   for (const name of names) {
     const start = html.indexOf(`  const ${name} = (() => {`);
     assert.ok(start >= 0, `${name} exists`);
@@ -552,4 +554,348 @@ test('practice strip taps jump but drag, scroll and cancelled gestures do not', 
     down(); handlers.pointercancel(); up();
     down(); handlers.wheel(); up();`,ctx);
   assert.equal(vm.runInContext('jumps.length',ctx),1);
+});
+
+/* ---------- ドラム入力 ---------- */
+
+test('drum parts round-trip through YAML with hits grouped per part', () => {
+  const run = load(['Domain', 'Yaml', 'SequenceMapper']);
+  run(`const g = Domain.makeGroup({reps:5, rhythms:[{num:4,den:4}], drums:[
+      {span:2, repeat:2, hits:{kick:[0, 4, 9], snare:[1, 3, 5, 7.5], cowbell:[2]}},
+      {span:1, hits:{snare:[0, 1, 2, 3, 3.5]}},
+      {span:1}]});
+    var text = Yaml.stringify(SequenceMapper.toDto(Domain.makeSequence({groups:[g, Domain.makeGroup({})]})));
+    var back = SequenceMapper.toEntity(Yaml.parse(text)).sequence.groups;`);
+  // 2小節（8拍）のパートでは 9 は外、cowbell は未知の楽器なので落とす。repeat 1 と空の hits は書かない
+  assert.ok(run('text').includes(
+    '    drums:\n' +
+    '      - span: 2\n        repeat: 2\n        hits:\n          snare: [1, 3, 5, 7.5]\n          kick: [0, 4]\n' +
+    '      - span: 1\n        hits:\n          snare: [0, 1, 2, 3, 3.5]\n' +
+    '      - span: 1\n'));
+  assert.equal(run('JSON.stringify(back[0].drums)'), run('JSON.stringify(g.drums)'));
+  assert.equal(run('back[0].drums.length'), 3);
+  // パートの無いグループは drums キーごと出さない（後方互換）
+  assert.equal(run('text.split("drums:").length'), 2);
+  assert.equal(run('back[1].drums.length'), 0);
+  // drums を知らない古いファイル・下書きもそのまま読める
+  assert.equal(run('SequenceMapper.toEntity({groups:[{pattern:["4/4"]}]}).sequence.groups[0].drums.length'), 0);
+});
+
+test('the previous flat drums format loads as a single part', () => {
+  const run = load(['Domain', 'Yaml', 'SequenceMapper']);
+  run(`var old = Yaml.parse('groups:\\n  - repeat: 8\\n    pattern: [4/4]\\n    drumSpan: 2\\n    drums:\\n      snare: [1, 3, 5, 7.5]\\n      kick: [0, 4]\\n' +
+      '  - repeat: 2\\n    pattern: [7/8, 3/4]\\n    drums:\\n      kick: [0, 7]\\n');
+    var gs = SequenceMapper.toEntity(old).sequence.groups;`);
+  assert.equal(run('JSON.stringify(gs[0].drums.map(p=>[p.span,p.repeat,p.hits.length]))'), '[[2,1,6]]');
+  assert.equal(run('JSON.stringify(gs[1].drums.map(p=>[p.span,p.repeat,p.hits.length]))'), '[[1,1,2]]');   // drumSpan なし＝自動
+});
+
+test('quantize picks a grid per beat from the bar denominator and detects triplets', () => {
+  const run = load(['DrumDomain']);
+  run(`var rs=[{num:2,den:4},{num:2,den:8}];
+    var q = DrumDomain.quantize(rs, [
+      {p:0,inst:'kick'},{p:0.25,inst:'hh_close'},{p:0.5,inst:'hh_close'},        // 16分
+      {p:1,inst:'snare'},{p:1.34,inst:'snare'},{p:1.66,inst:'snare'},            // 3連
+      {p:2.5,inst:'hh_close'},                                                   // 8分の拍の裏＝16分
+      {p:3.96,inst:'kick'}]);                                                    // パート末ぎりぎり → 頭へ`);
+  assert.equal(run('JSON.stringify(q.beats.map(b=>b.base))'), '[4,4,2,2]');
+  assert.equal(run('JSON.stringify(q.beats.map(b=>b.sub))'), '[4,3,2,2]');
+  assert.equal(run('q.beats[0].slots[0].get("kick").n'), 2);
+  assert.equal(run('JSON.stringify(DrumDomain.playSlots(q)[1])'), '[{"f":0,"inst":"snare"},{"f":0.3333333333333333,"inst":"snare"},{"f":0.6666666666666666,"inst":"snare"}]');
+});
+
+test('meter edits keep drum hits attached to their bar and beat in every part', () => {
+  const run = load(['Domain', 'Store', 'HistoryService', 'PatternService']);
+  run(`const Transport={running:()=>false};
+    const group=Domain.makeGroup({rhythms:[{num:4,den:4},{num:3,den:4}], drums:[
+      {span:1, hits:{kick:[0, 4], snare:[3.5], hh_close:[6.5]}},
+      {span:2, hits:{kick:[7, 11]}}]});
+    Store.apply({groups:[group]});
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const hits = i => JSON.stringify(Store.findGroup(group.id).drums[i].hits.map(h=>h.inst+'@'+h.p));`);
+  run('PatternService.moveRhythm(group.id, 0, 1);');           // [3/4, 4/4]：小節ごと入れ替わる
+  assert.equal(run('hits(0)'), '["kick@0","hh_close@2.5","kick@3","snare@6.5"]');
+  assert.equal(run('hits(1)'), '["kick@7","kick@10"]');        // 2回目の 3/4 の頭／2回目の 4/4 の頭
+  run('PatternService.setMeter(group.id, 1, 3, 4);');           // 4/4 → 3/4：4拍目の打点は消える
+  assert.equal(run('hits(0)'), '["kick@0","hh_close@2.5","kick@3"]');
+  run('PatternService.removeRhythm(group.id, 0);');             // 先頭の小節ごと消える
+  assert.equal(run('hits(0)'), '["kick@0"]');
+  assert.equal(run('hits(1)'), '["kick@3"]');
+  run('HistoryService.undo(); HistoryService.undo(); HistoryService.undo();');
+  assert.equal(run('hits(0)'), '["kick@0","snare@3.5","kick@4","hh_close@6.5"]');
+});
+
+test('parts play in order across the group repeats and taps map back to the position in the group', () => {
+  const run = load(['Domain', 'Store', 'HistoryService', 'SpeedService', 'PlaybackService', 'PlaybackScheduler', 'DrumService', 'DrumPlayback']);
+  run(`const clicks=[], drums=[];
+    const SoundGateway={click:(level,time)=>clicks.push(time), drum:(inst,time)=>drums.push(inst+'@'+Math.round(time*1e6)/1e6)};
+    const VideoGateway={armed:()=>false};
+    const Transport={running:()=>true, isSolo:()=>false};
+    // 2/4 ×5（1回＝2拍＝1秒）。A＝2回ぶん（4拍）を ×2、B＝1回ぶん（2拍）→ ちょうど5回
+    const group=Domain.makeGroup({reps:5, rhythms:[{num:2,den:4,tuplet:3}], drums:[
+      {span:2, repeat:2, hits:{kick:[0], snare:[3.5]}},
+      {span:1, hits:{crash:[0], snare:[1, 1.5]}}]});
+    Store.apply({groups:[group], bpm:120});
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    PlaybackScheduler.setBeatHook(DrumPlayback.hook);
+    PlaybackService.update('all', null); PlaybackScheduler.prime(0); PlaybackScheduler.pump(10);`);
+  assert.equal(run('clicks.length'), 30);
+  assert.equal(run('JSON.stringify(drums)'), JSON.stringify(['kick@0','snare@1.75','kick@2','snare@3.75','crash@4','snare@4.5','snare@4.75']));
+  // 叩いた時刻 → {グループ, グループの頭からの拍位置}。4回目の頭（t=3）の裏と、B の頭の少し手前（t=3.95＝B の頭の手前）
+  run('var l = DrumPlayback.locate(3.25);');
+  assert.equal(run('JSON.stringify([l.gid === group.id, Math.round(l.p*1000)/1000])'), '[true,6.5]');
+  assert.equal(run('Math.round(DrumPlayback.locate(3.95).p*100)/100'), 7.9);
+  assert.equal(run('DrumPlayback.locate(4.25).p'), 8.5);
+  assert.equal(run('DrumPlayback.locate(50)'), null);
+  // 追記は1手の履歴にまとめられる（commit:false の2打目以降は積まない）。B の小節だけが変わり、A のくり返しはそのまま
+  run(`DrumService.add(group.id, 8.5, 'hh_close'); DrumService.add(group.id, 9, 'hh_close', {commit:false});`);
+  assert.equal(run('JSON.stringify(Store.findGroup(group.id).drums.map(p=>[p.span,p.repeat,p.hits.length]))'), '[[2,2,2],[1,1,5]]');
+  run('HistoryService.undo();');
+  assert.equal(run('Store.findGroup(group.id).drums[1].hits.length'), 3);
+});
+
+test('the group is edited as one row of bars and identical neighbouring bars fold into repeats', () => {
+  const run = load(['Domain', 'Store', 'HistoryService', 'PatternService', 'DrumService']);
+  run(`const Transport={running:()=>false};
+    const g44=Domain.makeGroup({reps:8, rhythms:[{num:4,den:4}]});
+    Store.apply({groups:[g44]});
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const parts = () => JSON.stringify(Store.findGroup(g44.id).drums.map(p=>[p.span,p.repeat,p.hits.map(h=>h.inst+'@'+h.p).join(' ')]));`);
+  // 何も置いていないグループはパートなし。位置はグループの頭から（8小節＝32拍）
+  assert.equal(run('g44.drums.length'), 0);
+  assert.equal(run('DrumService.beats(g44.id)'), 32);
+  // 1小節目に置くと、残りの7小節は空き（くり返さない）
+  run(`DrumService.add(g44.id, 0, 'kick'); DrumService.add(g44.id, 2, 'snare');`);
+  assert.equal(run('parts()'), '[[1,1,"kick@0 snare@2"],[1,7,""]]');
+  // 1小節目をコピーして2〜4小節目へ貼ると、同じ内容の4小節は1つのパートのくり返しになる
+  run(`var clip = DrumService.copy(g44.id, 0, 4); [4, 8, 12].forEach(p => DrumService.paste(g44.id, p, clip));`);
+  assert.equal(run('parts()'), '[[1,4,"kick@0 snare@2"],[1,4,""]]');
+  // 3小節目だけを直すと、くり返しから外れる（くり返しにならない小節は続けて1つのパートにまとめる）
+  run(`DrumService.add(g44.id, 9, 'crash');`);
+  assert.equal(run('parts()'), '[[1,2,"kick@0 snare@2"],[2,1,"kick@0 crash@1 snare@2 kick@4 snare@6"],[1,4,""]]');
+  // 貼り付けは貼る先の音を置き換える（戻せば、またくり返しにまとまる）
+  run(`DrumService.paste(g44.id, 8, clip);`);
+  assert.equal(run('parts()'), '[[1,4,"kick@0 snare@2"],[1,4,""]]');
+  // 2小節のパターンのくり返しは2小節のパートにまとまる
+  run(`DrumService.add(g44.id, 7, 'crash'); var two = DrumService.copy(g44.id, 0, 8); DrumService.paste(g44.id, 8, two);`);
+  assert.equal(run('parts()'), '[[2,2,"kick@0 snare@2 kick@4 snare@6 crash@7"],[1,4,""]]');
+  // 1回の Undo は1回の編集ぶん
+  run('HistoryService.undo();');
+  assert.equal(run('parts()'), '[[2,1,"kick@0 snare@2 kick@4 snare@6 crash@7"],[1,2,"kick@0 snare@2"],[1,4,""]]');
+  // 全部消せばパートなし（ドラムなし）
+  run('DrumService.clear(g44.id);');
+  assert.equal(run('Store.findGroup(g44.id).drums.length'), 0);
+});
+
+test('compress and flatten keep what plays in every bar', () => {
+  const run = load(['DrumDomain']);
+  run(`var G = (reps, drums) => ({reps, pattern:{rhythms:[{num:4,den:4}]}, drums});
+    var sh = parts => JSON.stringify(parts.map(p => p.span + 'x' + p.repeat + ':' + p.hits.map(h => h.inst[0] + h.p).join(',')));
+    var bar = (r, hs) => hs.map(([p, inst]) => ({p: r * 4 + p, inst}));
+    var A = r => bar(r, [[0,'kick'],[2,'snare']]), B = r => bar(r, [[1,'hh_close']]);
+    var fold = (reps, bars) => DrumDomain.compress(G(reps, []), bars.flatMap((f, r) => f ? f(r) : []), []);`);
+  assert.equal(run('sh(fold(8, [A,A,A,A,A,A,A,A]))'), '["1x8:k0,s2"]');
+  // 2小節のくり返しは2小節のパート。くり返しにならない小節は続けて1つのパートにまとめる
+  assert.equal(run('sh(fold(8, [A,B,A,B,A,B,A,B]))'), '["2x4:k0,s2,h5"]');
+  assert.equal(run('sh(fold(5, [A,null,B,A,A]))'), '["3x1:k0,s2,h9","1x2:k0,s2"]');
+  assert.equal(run('fold(4, []).length'), 0);
+  // 以前のパート（1つだけならグループの終わりまで回す）をひと続きにしても、鳴る小節は同じ
+  run(`var old = G(8, [{span:2, repeat:1, hits:[{p:0,inst:'kick'},{p:6,inst:'snare'},{p:7.96,inst:'crash'}], tuplets:[]}]);
+    var f = DrumDomain.flatten(old);`);
+  // パートの末ぎりぎりの crash（パートの頭として鳴る）は、各2小節の頭の直前（グループの頭のものは末尾）へ
+  assert.equal(run('f.hits.map(h => h.inst[0] + h.p).join(",")'), 'k0,s6,c7.96,k8,s14,c15.96,k16,s22,c23.96,k24,s30,c31.96');
+  assert.equal(run('sh(DrumDomain.compress(old, f.hits, f.tuplets))'), '["2x4:k0,s6,c7.96"]');
+  // 小節をまたぐ連符の区間は途中で切らない（区間を含む2小節を1つの塊にする）
+  run(`var c = DrumDomain.compress(G(4, []), [2, 6, 10, 14].map(p => ({p, inst:'kick'})), [{at:2, beats:4, n:5}, {at:10, beats:4, n:5}]);`);
+  assert.equal(run('JSON.stringify(c.map(p => [p.span, p.repeat, p.tuplets]))'), '[[2,2,[{"at":2,"beats":4,"n":5}]]]');
+});
+
+test('drum audio is cancelled and retimed together with clicks', () => {
+  const run = load(['SoundGateway']);
+  run(`const disconnected=[];
+    const window={AudioContext:class {
+      currentTime=0.25; sampleRate=100;
+      createOscillator(){ return {frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}}, connect(){return {connect(){}};}, start(){}, stop(){}, disconnect(){}}; }
+      createGain(){ const g={gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){disconnected.push(g);}}; return g; }
+      createBuffer(){ return {getChannelData:()=>new Float32Array(200)}; }
+      createBufferSource(){ return {connect(){}, start(){}, stop(){}}; }
+      createBiquadFilter(){ return {frequency:{}, Q:{}, connect(){}}; }
+      get destination(){ return {}; }
+    }};
+    SoundGateway.ensure(); SoundGateway.drum('kick', 0.5); SoundGateway.drum('snare', 0.1);
+    SoundGateway.cancelPending();`);
+  assert.equal(run('disconnected.length'), 1);   // 未来の kick だけ取り消す（過ぎた snare はそのまま）
+});
+
+test('snapping near the end of a beat moves to the next beat head instead of the last slot', () => {
+  const run = load(['DrumDomain']);
+  run(`var q = DrumDomain.quantize([{num:2,den:4}], []);`);
+  assert.equal(run('JSON.stringify(DrumDomain.snap(q, 0.9))'), JSON.stringify({b:1, k:0, sub:4, p:1}));
+  assert.equal(run('DrumDomain.snap(q, 0.88).p'), 1);       // 0.88 × 4 = 3.52 → 4 番目＝次の拍の頭（以前は 0.75 に留まった）
+  assert.equal(run('DrumDomain.snap(q, 0.8).p'), 0.75);
+  assert.equal(run('DrumDomain.snap(q, 1.9).p'), 2);        // パート末
+  assert.equal(run('DrumDomain.snap(q, -0.2).p'), 0);
+});
+
+test('score occurrences write repeated patterns as simile and restart notes after another part', () => {
+  const run = load(['DrumDomain']);
+  const occ = spec => run(`JSON.stringify(DrumDomain.occurrences(${spec}).map(o => o.mode === 'rest' ? '-' + o.passes : (o.mode === 'simile' ? '%' : '') + String.fromCharCode(65 + o.pi) + o.passes + (o.mode === 'simile' ? '<' + o.src : '')))`);
+  const g = (reps, parts) => `{reps:${reps}, pattern:{rhythms:[{num:4,den:4}]}, drums:${JSON.stringify(parts)}}`;
+  const K = [{p:0, inst:'kick'}];
+  // 4/4 ×8、既定（パートなし）＝空の小節：シミレにせず、どれも空の五線で書く（そこへ置ける）
+  assert.equal(occ(g(8, [])), '["A2","A2","A2","A2"]');
+  // 中身のあるパートのくり返しはシミレ
+  assert.equal(occ(g(8, [{span:2, repeat:1, hits:K}])), '["A2","%A2<0","%A2<0","%A2<0"]');
+  // A 2小節 ×2 → B 1小節（計5）を ×10 に：パートが2つ以上なら頭から回さず、残り5小節は空き
+  assert.equal(occ(g(10, [{span:2, repeat:2, hits:K}, {span:1, repeat:1, hits:[]}])), '["A2","%A2<0","B1","-5"]');
+  // 空きの小節はどのパートでもない（鳴らさない・編集対象にしない）
+  const loc = rep => run(`JSON.stringify(DrumDomain.locatePass(${g(10, [{span:2, repeat:2, hits:[]}, {span:1, repeat:1, hits:[]}])}, ${rep}, 0).pi)`);
+  assert.deepEqual([0, 3, 4, 5, 9].map(loc), ['0', '0', '1', '-1', '-1']);
+  // 割り切れない最後は音符（パターンの頭ぶんだけ）
+  assert.equal(occ(g(5, [{span:2, repeat:1, hits:K}])), '["A2","%A2<0","A1"]');
+  // 1小節パート ×3 → 1小節シミレを小節ぶん
+  assert.equal(occ(g(3, [{span:1, repeat:3, hits:K}])), '["A1","%A1<0","%A1<0"]');
+});
+
+/* ---------- ドラムのスウィング ---------- */
+
+test('swing delays the back half of each pair and leaves tuplet beats and broken pairs straight', () => {
+  const run = load(['DrumDomain']);
+  const r = v => Math.round(v * 1000) / 1000;
+  // 正規化：8 / 16 は既定 67%、割合は 50〜75 にクランプ、50（ストレート）や不正な値は null
+  assert.equal(run('JSON.stringify(DrumDomain.normSwing(8))'), '{"unit":8,"amount":67}');
+  assert.equal(run('JSON.stringify(DrumDomain.normSwing({unit:16, amount:90}))'), '{"unit":16,"amount":75}');
+  assert.equal(run('JSON.stringify([DrumDomain.normSwing({unit:8, amount:50}), DrumDomain.normSwing(12), DrumDomain.normSwing(null)])'), '[null,null,null]');
+  run(`var rs44=[{num:4,den:4}], s8={unit:8,amount:67}, s16={unit:16,amount:60};`);
+  // 4/4 の8分スウィング：裏の8分が 0.67 へ。拍の頭は動かない。16分は組の中で比例して動く
+  assert.deepEqual([0, 0.5, 1, 1.5, 0.25].map(p => r(run(`DrumDomain.swingPos(rs44, ${p}, s8)`))), [0, 0.67, 1, 1.67, 0.335]);
+  // 16分スウィング：組は半拍。8分の裏はそのまま、16分の裏だけ遅れる
+  assert.deepEqual([0.25, 0.5, 0.75].map(p => r(run(`DrumDomain.swingPos(rs44, ${p}, s16)`))), [0.3, 0.5, 0.8]);
+  // 逆変換で元に戻る（重ね録り）
+  assert.equal(r(run('DrumDomain.swingPos(rs44, DrumDomain.swingPos(rs44, 2.5, s8), s8, true)')), 2.5);
+  // 7/8 の8分スウィング：2拍で1組。7拍目は組が欠けるのでストレート
+  run('var rs78=[{num:7,den:8}];');
+  assert.deepEqual([1, 5, 6, 6.5].map(p => r(run(`DrumDomain.swingPos(rs78, ${p}, s8)`))), [1.34, 5.34, 6, 6.5]);
+  // 3連と判定した拍はハネさせない
+  run(`var q = DrumDomain.quantize(rs44, [{p:0,inst:'hh_close'},{p:0.5,inst:'hh_close'},
+      {p:1,inst:'snare'},{p:1.333,inst:'snare'},{p:1.667,inst:'snare'}]);
+    var ps = DrumDomain.playSlots(q, rs44, s8);`);
+  assert.deepEqual(run('JSON.stringify(ps[0].map(h=>Math.round(h.f*1000)/1000))'), '[0,0.67]');
+  assert.deepEqual(run('JSON.stringify(ps[1].map(h=>Math.round(h.f*1000)/1000))'), '[0,0.333,0.667]');
+});
+
+test('swing round-trips through YAML and is omitted for straight groups', () => {
+  const run = load(['Domain', 'Yaml', 'SequenceMapper']);
+  run(`var g = Domain.makeGroup({rhythms:[{num:4,den:4}], swing:{unit:16, amount:58}});
+    var text = Yaml.stringify(SequenceMapper.toDto(Domain.makeSequence({groups:[g, Domain.makeGroup({})]})));
+    var back = SequenceMapper.toEntity(Yaml.parse(text)).sequence.groups;`);
+  assert.ok(run('text').includes('    swing:\n      unit: 16\n      amount: 58\n'));
+  assert.equal(run('text.split("swing:").length'), 2);
+  assert.equal(run('JSON.stringify(back.map(x=>x.swing))'), '[{"unit":16,"amount":58},null]');
+  // 短い書き方（swing: 8）は 8分 67%。複製にも引き継ぐ
+  assert.equal(run(`JSON.stringify(SequenceMapper.toEntity(Yaml.parse('groups:\\n  - pattern: [4/4]\\n    swing: 8\\n')).sequence.groups[0].swing)`), '{"unit":8,"amount":67}');
+  assert.equal(run('JSON.stringify(Domain.cloneGroup(g).swing)'), '{"unit":16,"amount":58}');
+});
+
+test('swung playback delays the off-beats and taps are stored back on the straight grid', () => {
+  const run = load(['Domain', 'Store', 'HistoryService', 'SpeedService', 'PlaybackService', 'PlaybackScheduler', 'DrumService', 'DrumPlayback']);
+  run(`const drums=[];
+    const SoundGateway={click:()=>{}, drum:(inst,time)=>drums.push(inst+'@'+Math.round(time*1e6)/1e6)};
+    const VideoGateway={armed:()=>false};
+    const Transport={running:()=>true, isSolo:()=>false};
+    // 4/4 ×1、♩=120（1拍＝0.5秒）
+    const group=Domain.makeGroup({reps:1, rhythms:[{num:4,den:4}], drums:[{span:1, hits:{hh_close:[0, 0.5, 1, 1.5]}}]});
+    Store.apply({groups:[group], bpm:120});
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    PlaybackScheduler.setBeatHook(DrumPlayback.hook);
+    DrumService.setSwing(group.id, {unit:8, amount:67});
+    PlaybackService.update('all', null); PlaybackScheduler.prime(0); PlaybackScheduler.pump(10);`);
+  assert.equal(run('JSON.stringify(drums)'), JSON.stringify(['hh_close@0', 'hh_close@0.335', 'hh_close@0.5', 'hh_close@0.835']));
+  // ハネた裏（0.835 秒）を叩くと、ストレートの 1.5 拍目として記録する
+  assert.equal(run('Math.round(DrumPlayback.locate(0.835).p*1000)/1000'), 1.5);
+  // スウィングの変更は1手の履歴。パートは増やさない
+  run('HistoryService.undo();');
+  assert.equal(run('Store.findGroup(group.id).swing'), null);
+});
+
+/* ---------- ドラムの連符 ---------- */
+
+test('a meter tuplet becomes the drum base grid and straight 16ths are still detected', () => {
+  const run = load(['DrumDomain']);
+  run(`var rs=[{num:4,den:4,tuplet:3}];
+    var q = DrumDomain.quantize(rs, [
+      {p:0,inst:'hh_close'},{p:0.333,inst:'hh_close'},{p:0.667,inst:'hh_close'},   // 3連（基本）
+      {p:1.667,inst:'snare'},                                                      // 3連の3つ目だけ
+      {p:2,inst:'kick'},{p:2.25,inst:'kick'},{p:2.5,inst:'kick'},{p:2.75,inst:'kick'}]);   // 16分`);
+  assert.equal(run('JSON.stringify(q.beats.map(b=>b.base))'), '[3,3,3,3]');
+  assert.equal(run('JSON.stringify(q.beats.map(b=>b.sub))'), '[3,3,4,3]');
+  assert.equal(run('DrumDomain.baseAt([{num:7,den:8}], 3)'), 2);
+});
+
+test('tuplet ranges fix the grid of their beats, including tuplets across several beats', () => {
+  const run = load(['DrumDomain']);
+  const r = v => Math.round(v * 1000) / 1000;
+  run(`var rs=[{num:4,den:4}];
+    var hits=[{p:0,inst:'snare'},{p:0.8,inst:'snare'},{p:1.6,inst:'snare'},{p:2.4,inst:'snare'},{p:3.2,inst:'snare'}];`);
+  // 区間なし：拍に1発ずつでは5連と判定できず16分に吸われる
+  assert.equal(run('JSON.stringify(DrumDomain.quantize(rs, hits).beats.map(b=>b.sub))'), '[4,4,4,4]');
+  // 4拍5連の区間：各拍5分割に固定され、書いた位置で鳴る
+  run('var q = DrumDomain.quantize(rs, hits, [[0, 4, 5]]), ps = DrumDomain.playSlots(q);');
+  assert.equal(run('JSON.stringify(q.beats.map(b=>[b.sub, b.tup]))'), '[[5,0],[5,0],[5,0],[5,0]]');
+  assert.deepEqual(run('JSON.stringify(ps.map((x, b)=>x.map(h=>Math.round((b+h.f)*1000)/1000)))'), '[[0,0.8],[1.6],[2.4],[3.2]]');
+  // 2拍3連は各拍3分割。区間の外は推定のまま
+  run('var q2 = DrumDomain.quantize(rs, [{p:0,inst:"kick"},{p:0.667,inst:"kick"},{p:1.333,inst:"kick"}], [{at:0, beats:2, n:3}]);');
+  assert.equal(run('JSON.stringify(q2.beats.map(b=>b.sub))'), '[3,3,4,4]');
+  // 区間の正規化：重なり・パートの外・範囲外の分割数は落とす
+  assert.equal(run('JSON.stringify(DrumDomain.normTuplets([[0,2,3],[1,1,5],[3,2,3],[2,1,12],[2,1,5]], 4))'), '[{"at":0,"beats":2,"n":3},{"at":2,"beats":1,"n":5}]');
+  // 連符の拍にはスウィングをかけない
+  run('var sw = DrumDomain.playSlots(DrumDomain.quantize(rs, [{p:0.5,inst:"hh_close"},{p:1.333,inst:"hh_close"}], [[1,1,3]]), rs, {unit:8, amount:67});');
+  assert.deepEqual([r(run('sw[0][0].f')), r(run('sw[1][0].f'))], [0.67, 0.333]);
+});
+
+test('tuplet ranges round-trip through YAML and follow part length and meter edits', () => {
+  const run = load(['Domain', 'Yaml', 'SequenceMapper', 'Store', 'HistoryService', 'PatternService']);
+  run(`var g = Domain.makeGroup({rhythms:[{num:4,den:4},{num:3,den:4}], drums:[{span:1, hits:{snare:[0.8]}, tuplets:[[0,4,5],[5,2,3]]}]});
+    var text = Yaml.stringify(SequenceMapper.toDto(Domain.makeSequence({groups:[g]})));
+    var back = SequenceMapper.toEntity(Yaml.parse(text)).sequence.groups[0];`);
+  assert.ok(run('text').includes('      - span: 1\n        tuplets: [[0, 4, 5], [5, 2, 3]]\n        hits:\n'));
+  assert.equal(run('JSON.stringify(back.drums[0].tuplets)'), '[{"at":0,"beats":4,"n":5},{"at":5,"beats":2,"n":3}]');
+  assert.equal(run('JSON.stringify(Domain.cloneGroup(g).drums[0].tuplets.length)'), '2');
+  // 区間の無いパートは tuplets を書かない
+  assert.equal(run(`Yaml.stringify(SequenceMapper.toDto(Domain.makeSequence({groups:[Domain.makeGroup({drums:[{span:1, hits:{kick:[0]}}]})]}))).includes('tuplets')`), false);
+  // 拍子の入れ替え：区間も小節ごと移る。3/4 → 2/4 で 2拍3連（5・6拍目＝3/4 の2・3拍目）ははみ出して消える
+  run(`const Transport={running:()=>false};
+    Store.apply({groups:[g]});
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const tups = () => JSON.stringify(Store.findGroup(g.id).drums[0].tuplets.map(t=>[t.at,t.beats,t.n]));`);
+  run('PatternService.moveRhythm(g.id, 0, 1);');
+  assert.equal(run('tups()'), '[[1,2,3],[3,4,5]]');
+  run('PatternService.setMeter(g.id, 0, 2, 4);');
+  assert.equal(run('tups()'), '[[2,4,5]]');
+  run('HistoryService.undo(); HistoryService.undo();');
+  assert.equal(run('tups()'), '[[0,4,5],[5,2,3]]');
+});
+
+test('step input with tuplet steps creates, keeps and removes tuplet ranges in one undo step', () => {
+  const run = load(['Domain', 'Store', 'HistoryService', 'PatternService', 'DrumService']);
+  run(`const g=Domain.makeGroup({rhythms:[{num:4,den:4}], drums:[{span:1}]});
+    Store.apply({groups:[g]});
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const tups = () => JSON.stringify(DrumService.tuplets(g.id).map(t=>[t.at,t.beats,t.n]));`);
+  run(`DrumService.add(g.id, 0, 'snare', {tuplet:{at:0, beats:2, n:3}});`);
+  assert.equal(run('tups()'), '[[0,2,3]]');
+  assert.equal(run('JSON.stringify(DrumService.grid(g.id).beats.map(b=>b.sub))'), '[3,3,4,4]');
+  // 重なる区間を置くと古い区間は外れる。Undo は打点と区間をまとめて戻す
+  run(`DrumService.add(g.id, 1, 'kick', {tuplet:{at:1, beats:1, n:5}});`);
+  assert.equal(run('tups()'), '[[1,1,5]]');
+  run('HistoryService.undo();');
+  assert.equal(run('tups()'), '[[0,2,3]]');
+  assert.equal(run('DrumService.hits(g.id).length'), 1);
+  // 範囲のコピーは丸ごと入る区間も運ぶ
+  run('var clip = DrumService.copy(g.id, 0, 2); DrumService.paste(g.id, 2, clip);');
+  assert.equal(run('tups()'), '[[0,2,3],[2,2,3]]');
+  run('DrumService.removeTuplet(g.id, 3);');
+  assert.equal(run('tups()'), '[[0,2,3]]');
+  run('DrumService.clear(g.id);');
+  assert.equal(run('tups()'), '[]');
 });
