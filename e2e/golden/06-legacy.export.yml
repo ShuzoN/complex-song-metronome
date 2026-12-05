@@ -4,8 +4,18 @@ kind: metronome.sequence
 name: legacy
 tempo: 120
 
+sections:
+  - id: section-1
+    name: 旧形式
+  - id: section-2
+    name: 旧形式2小節
+  - id: section-3
+    name: 範囲外
+
 groups:
-  - name: 旧形式
+  - name: 旧形式・リズム1
+    section: 旧形式
+    sectionId: section-1
     repeat: 4
     pattern: [4/4]
     swing:
@@ -17,7 +27,9 @@ groups:
           hh_close: [0, 1, 2, 3]
           snare: [1, 3]
           kick: [0, 2]
-  - name: 旧形式2小節
+  - name: 旧形式2小節・リズム1
+    section: 旧形式2小節
+    sectionId: section-2
     repeat: 2
     pattern: [3/4]
     drums:
@@ -25,7 +37,9 @@ groups:
         hits:
           snare: [1.5, 4.5]
           kick: [0, 3]
-  - name: 範囲外
+  - name: 範囲外・リズム1
+    section: 範囲外
+    sectionId: section-3
     repeat: 2
     pattern: [4/4]
     drums:

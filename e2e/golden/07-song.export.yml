@@ -5,8 +5,22 @@ name: song
 tempo: 132
 preroll: 1.50
 
+sections:
+  - id: section-1
+    name: イントロ
+  - id: section-2
+    name: Aメロ
+  - id: section-3
+    name: サビ前
+  - id: section-4
+    name: サビ
+  - id: section-5
+    name: アウトロ
+
 groups:
-  - name: イントロ
+  - name: イントロ・リズム1
+    section: イントロ
+    sectionId: section-1
     repeat: 2
     pattern:
       - meter: 7/8
@@ -21,7 +35,9 @@ groups:
           hh_close: [8, 9, 10, 11, 12, 13, 14]
           snare: [2, 4, 6, 9, 13]
           kick: [0, 3, 5, 7, 11]
-  - name: Aメロ
+  - name: Aメロ・リズム1
+    section: Aメロ
+    sectionId: section-2
     repeat: 8
     pattern: [4/4]
     drums:
@@ -41,12 +57,16 @@ groups:
         hits:
           crash: [0]
           kick: [0]
-  - name: サビ前
+  - name: サビ前・リズム1
+    section: サビ前
+    sectionId: section-3
     repeat: 1
     bpm: 120
     toBpm: 150
     pattern: [4/4, 2/4]
-  - name: サビ
+  - name: サビ・リズム1
+    section: サビ
+    sectionId: section-4
     repeat: 4
     bpm: 150
     pattern:
@@ -62,7 +82,9 @@ groups:
           snare: [3, 9, 15, 21]
           ghost: [4.5, 10.5]
           kick: [0, 5, 6, 12, 17, 18]
-  - name: アウトロ
+  - name: アウトロ・リズム1
+    section: アウトロ
+    sectionId: section-5
     repeat: 2
     pattern:
       - meter: 6/4

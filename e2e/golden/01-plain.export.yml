@@ -4,7 +4,13 @@ kind: metronome.sequence
 name: plain
 tempo: 120
 
+sections:
+  - id: section-1
+    name: A
+
 groups:
-  - name: A
+  - name: A・リズム1
+    section: A
+    sectionId: section-1
     repeat: 4
     pattern: [4/4]

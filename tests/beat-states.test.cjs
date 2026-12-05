@@ -900,25 +900,59 @@ test('step input with tuplet steps creates, keeps and removes tuplet ranges in o
   assert.equal(run('tups()'), '[]');
 });
 
-test('song sections persist, duplicate and rename independently with undo', () => {
-  const run = load(['Domain','Store','HistoryService','SequenceService','GroupService','Yaml','SequenceMapper']);
+test('independent sections with identical names persist, reorder and undo', () => {
+  const run=load(['Domain','Store','HistoryService','SequenceService','Yaml','SequenceMapper']);
   run(`const Transport={running:()=>false};
     HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
-    Store.apply({groups:[],activeId:null});
-    SequenceService.addGroup('Aメロ');
-    const a=Store.findGroup(Store.getState().activeId);
-    SequenceService.addGroup('Aメロ');
-    SequenceService.addGroup('Bメロ');
-    GroupService.renameSection(0,'イントロ');
+    const first=Store.getState().sections[0].id;
+    SequenceService.renameSection(first,'Aメロ');
+    SequenceService.addGroup(first);
+    SequenceService.addSection();
+    const second=Store.getState().sections[1].id;
+    SequenceService.renameSection(second,'Aメロ');
+    const before=Store.getState().groups.map(g=>g.id).join(',');
     const restored=SequenceMapper.toEntity(Yaml.parse(Yaml.stringify(SequenceMapper.toDto(
-      Domain.makeSequence({groups:Store.getState().groups})
+      Domain.makeSequence({groups:Store.getState().groups,sections:Store.getState().sections})
     )))).sequence;`);
-  assert.equal(run('JSON.stringify(restored.groups.map(g=>g.section))'),'["イントロ","イントロ","Bメロ"]');
-  assert.equal(run('Domain.cloneGroup(a).section'),'イントロ');
+  assert.equal(run('restored.sections.length'),2);
+  assert.equal(run('restored.sections[0].name'), 'Aメロ');
+  assert.equal(run('restored.sections[1].name'), 'Aメロ');
+  assert.notEqual(run('restored.groups[0].sectionId'),run('restored.groups[2].sectionId'));
+  run('SequenceService.moveSection(second,-1)');
+  assert.equal(run('Store.getState().groups[0].sectionId'),run('second'));
   run('HistoryService.undo()');
-  assert.equal(run('Store.getState().groups[0].section'),'Aメロ');
-  assert.equal(run('Store.getState().groups[2].section'),'Bメロ');
-  run(`GroupService.setSection(Store.getState().groups[0].id,'サビ');`);
-  assert.equal(run('Store.getState().groups[0].section'),'サビ');
-  assert.equal(run('SequenceMapper.toEntity({groups:[{pattern:["4/4"]}]}).sequence.groups[0].section'),'');
+  assert.equal(run("Store.getState().groups.map(g=>g.id).join(',')===before"),true);
+  run('SequenceService.removeSection(second)');
+  assert.equal(run('Store.getState().sections.length'),1);
+  assert.equal(run('Store.getState().groups.length'),2);
+});
+
+test('section playback spans its groups only and whole playback follows section order', () => {
+  const run=load(['Domain','Store','PlaybackService']);
+  run(`const Transport={running:()=>false};
+    const a=Domain.makeGroup({sectionId:'a',reps:1}), b=Domain.makeGroup({sectionId:'b',reps:1}), a2=Domain.makeGroup({sectionId:'a',reps:1});
+    Store.apply({sections:[{id:'b',name:'B'},{id:'a',name:'A'}],groups:[a,a2,b]});
+    PlaybackService.update('section',a.id);`);
+  assert.equal(run('PlaybackService.count()'),8);
+  assert.equal(run('Array.from({length:PlaybackService.count()},(_,i)=>PlaybackService.at(i)).every(e=>e.gid===a.id || e.gid===a2.id)'),true);
+  run("PlaybackService.update('all',null)");
+  assert.equal(run('PlaybackService.at(0).gid===b.id'),true);
+});
+
+test('section loop repeats all member groups and keeps video loop mode',()=>{
+  const run=playbackHarness();
+  run(`group.sectionId='a';
+    const next=Domain.makeGroup({sectionId:'a',reps:1,rhythms:[{num:1,den:4}]});
+    const other=Domain.makeGroup({sectionId:'b',reps:1});
+    state.groups=[group,next,other];
+    Transport.start('section',{loop:true}); PlaybackScheduler.pump(5);`);
+  assert.equal(run('Transport.mode()'),'section');
+  assert.equal(run('Transport.looping()'),true);
+  assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===next.id)'),true);
+  assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===other.id)'),false);
+  assert.equal(run('PlaybackScheduler.queue.some(e=>e.cycle>0)'),true);
+  const video=playbackHarness(true);
+  video(`group.sectionId='a'; Transport.start('section',{loop:true}); Transport.clearArm(); Transport.beginPlayback('section');
+    PlaybackScheduler.pump(2);videoTime=14;now=2;Transport.wake();`);
+  assert.equal(video('Transport.armKind()'),'section');
 });

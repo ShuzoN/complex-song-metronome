@@ -4,8 +4,14 @@ kind: metronome.sequence
 name: basic beat
 tempo: 120
 
+sections:
+  - id: section-1
+    name: Aメロ
+
 groups:
-  - name: Aメロ
+  - name: Aメロ・リズム1
+    section: Aメロ
+    sectionId: section-1
     repeat: 4
     pattern: [4/4]
     drums:

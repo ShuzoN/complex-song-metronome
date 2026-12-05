@@ -4,8 +4,18 @@ kind: metronome.sequence
 name: parts
 tempo: 120
 
+sections:
+  - id: section-1
+    name: Aメロ
+  - id: section-2
+    name: ブリッジ
+  - id: section-3
+    name: イントロ
+
 groups:
-  - name: Aメロ
+  - name: Aメロ・リズム1
+    section: Aメロ
+    sectionId: section-1
     repeat: 5
     pattern: [4/4]
     drums:
@@ -21,10 +31,14 @@ groups:
           tom_hi: [2]
           snare: [0, 0.5, 1, 1.5]
           floor: [3]
-  - name: ブリッジ
+  - name: ブリッジ・リズム1
+    section: ブリッジ
+    sectionId: section-2
     repeat: 2
     pattern: [4/4]
-  - name: イントロ
+  - name: イントロ・リズム1
+    section: イントロ
+    sectionId: section-3
     repeat: 2
     pattern: [7/8, 3/4]
     drums:

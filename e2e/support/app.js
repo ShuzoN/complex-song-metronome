@@ -127,7 +127,7 @@ class App {
   async waitAudio(sec){ const t = await this.audioNow(); await this.page.waitForFunction(x => window.__audioSpy.now() >= x, t + sec, {timeout: (sec + 10) * 1000}); }
 }
 
-function groupOf(doc, name){ const g = doc.groups.find(x => x.name === name); if(!g) throw new Error("no group " + name); return g; }
+function groupOf(doc, name){ const section = (doc.sections || []).find(x=>x.name===name); const g = doc.groups.find(x => x.name === name || (section && x.sectionId===section.id)); if(!g) throw new Error("no group " + name); return g; }
 
 /* 書き出したグループのドラム（パートの並び）を、グループの頭からの拍位置に並べ直す＝各小節で何が鳴るか。
    {inst: [p...]}（昇順）。パートが1つならグループの終わりまでくり返し、2つ以上なら並べたぶんだけ鳴らす（アプリの規則のまま） */

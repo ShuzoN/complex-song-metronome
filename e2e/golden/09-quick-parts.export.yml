@@ -4,11 +4,21 @@ kind: metronome.sequence
 name: quick parts
 tempo: 240
 
+sections:
+  - id: section-1
+    name: 前
+  - id: section-2
+    name: 速い
+
 groups:
-  - name: 前
+  - name: 前・リズム1
+    section: 前
+    sectionId: section-1
     repeat: 1
     pattern: [4/4]
-  - name: 速い
+  - name: 速い・リズム1
+    section: 速い
+    sectionId: section-2
     repeat: 4
     pattern: [4/4]
     drums:
