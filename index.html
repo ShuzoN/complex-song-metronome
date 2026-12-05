@@ -5516,7 +5516,6 @@
      syncIdle）経由で受け取り、この HUD にも反映する。 */
   const FullscreenView = (() => {
     const STEP = 5;                         // 1タップぶんの秒数（tap-pad と同じ）
-    let selectedStartId = null;              // 停止中に選んだグループから次の再生を始める
     let opened = false, lastStripKey = "", lastTLKey = "", flashTimer = null;
     let userBrowseUntil = 0, tlBrowseUntil = 0, instantNext = false;   // 手動スワイプ中は自動追従を止める（帯／タイムライン別）／次の中央寄せを即時にする
     const el = {};
@@ -5718,13 +5717,21 @@
       VideoPadService.seekBy(STEP * dir);
     }
     function center(){
-      if(!Transport.running() && selectedStartId){
-        const id = selectedStartId; selectedStartId = null;
-        if(findGroup(id) && state().activeId === id){ playGroup(id); return; }
-      }
       SoundGateway.ensure();
-      if(VideoGateway.ready()) VideoPadService.togglePause();          // 動画あり：tap-pad と同じ統括
-      else Transport.running() ? Transport.stop(false) : Transport.start("all");   // 動画なし：全体再生の開始/停止
+      if(Transport.running() && !VideoGateway.ready()){
+        const id = Transport.cur().gid;
+        Transport.stop(false);
+        if(findGroup(id)) SequenceService.setActive(id);
+        sync();
+        return;
+      }
+      // 動画の一時停止からの再開は、動画の現在位置を維持する。
+      if(!Transport.running() && !VideoPadService.isPaused()){
+        const g = context().g;
+        if(g){ playGroup(g.id); return; }
+      }
+      if(VideoGateway.ready()) VideoPadService.togglePause();
+      else Transport.start("all");
     }
     // タイムラインのグループをタップ → そのグループの先頭から再生（現状の「グループ再生」と同じヘッド）。
     // 全画面を閉じずにグループ間を飛べる。再生中なら一旦止めてから当該グループで開始する。
@@ -5733,16 +5740,14 @@
       if(!g || !g.pattern.rhythms.length) return;
       userBrowseUntil = 0; tlBrowseUntil = 0; instantNext = true;
       if(Transport.running()){
-        selectedStartId = null; playGroup(id);
+        playGroup(id);
       }else{
         if(Transport.armKind() || VideoPadService.isPaused() || VideoPadService.isBusy()) Transport.stop(false);
-        selectedStartId = id;
         SequenceService.setActive(id);
         sync();
       }
     }
     function playGroup(id){
-      selectedStartId = null;
       const g = findGroup(id);
       if(!g || !g.pattern.rhythms.length) return;                     // 空グループは無視
       SoundGateway.ensure();
