@@ -899,3 +899,27 @@ test('step input with tuplet steps creates, keeps and removes tuplet ranges in o
   run('DrumService.clear(g.id);');
   assert.equal(run('tups()'), '[]');
 });
+
+test('practice stop keeps the current group and repeated play starts from that group', () => {
+  const start = html.indexOf('    function center(){', html.indexOf('  const FullscreenView'));
+  const end = html.indexOf('    // タイムラインのグループ', start);
+  const ctx = vm.createContext({});
+  vm.runInContext(`
+    let running=true, selected='first';
+    const starts=[];
+    const SoundGateway={ensure(){}};
+    const VideoGateway={ready:()=>false};
+    const VideoPadService={isPaused:()=>false};
+    const Transport={running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
+    const findGroup=id=>({id});
+    const SequenceService={setActive:id=>selected=id};
+    const context=()=>({g:findGroup(selected)});
+    const sync=()=>{};
+    const playGroup=id=>{starts.push(id);running=true;};
+  ` + html.slice(start,end), ctx);
+  vm.runInContext('center()', ctx);
+  assert.equal(vm.runInContext('selected',ctx),'second');
+  assert.equal(vm.runInContext('running',ctx),false);
+  vm.runInContext('center(); center(); center();',ctx);
+  assert.equal(vm.runInContext('JSON.stringify(starts)',ctx),'["second","second"]');
+});
