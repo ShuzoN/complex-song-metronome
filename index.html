@@ -2288,6 +2288,37 @@
     return { scalarStr, parse, stringify };
   })();
 
+  /* 同じorigin内でもmainと各PRの設定を独立させる。旧キーはmainへ初回だけコピーする。 */
+  const SettingsStorage = (() => {
+    const path=typeof window!=="undefined" && window.location ? window.location.pathname : "/";
+    const preview=path.match(/\/pr-preview\/pr-(\d+)(?:\/|$)/);
+    const prefix=preview ? "csm:preview:pr-"+preview[1]+":" : "csm:main:";
+    const key=name=>prefix+name.replace(/^csm:/,"");
+    function storage(){
+      const storage=window.localStorage;
+      const marker="csm:main:migrated:v1";
+      if(!preview && storage.getItem(marker)==null){
+        const keys=new Set(["csm:draft.active","csm:latency.ms","csm:drums.offset","csm:drums.on","csm:drums.kit"]);
+        const active=storage.getItem("csm:draft.active");if(active!=null)keys.add("csm:draft:"+active);
+        for(let i=0;i<storage.length;i++){
+          const old=storage.key(i);if(old && /^csm:draft[:.]/.test(old))keys.add(old);
+        }
+        for(const old of keys){
+          const value=storage.getItem(old);
+          if(value!=null && storage.getItem(key(old))==null)storage.setItem(key(old),value);
+        }
+        storage.setItem(marker,"1");
+      }
+      return storage;
+    }
+    return {
+      key,
+      getItem(name){return storage().getItem(key(name));},
+      setItem(name,value){storage().setItem(key(name),value);},
+      removeItem(name){storage().removeItem(key(name));}
+    };
+  })();
+
   /* ---------- DraftGateway（下書きの永続化境界。localStorage を安全に叩く純粋アダプタ。
      Safari プライベートや QuotaExceeded でも例外を投げず、使えなければ黙って no-op に倒す） ---------- */
   const DraftGateway = (() => {
@@ -2297,31 +2328,31 @@
     const available = (() => {
       try{
         const k = "csm:draft.probe";
-        window.localStorage.setItem(k, "1");
-        window.localStorage.removeItem(k);
+        SettingsStorage.setItem(k, "1");
+        SettingsStorage.removeItem(k);
         return true;
       }catch(_){ return false; }
     })();
     const keyFor = name => PREFIX + name;
     function read(name){
       if(!available) return null;
-      try{ return window.localStorage.getItem(keyFor(name)); }catch(_){ return null; }
+      try{ return SettingsStorage.getItem(keyFor(name)); }catch(_){ return null; }
     }
     function write(name, text){
       if(!available) return false;
-      try{ window.localStorage.setItem(keyFor(name), text); return true; }catch(_){ return false; }
+      try{ SettingsStorage.setItem(keyFor(name), text); return true; }catch(_){ return false; }
     }
     function remove(name){
       if(!available) return;
-      try{ window.localStorage.removeItem(keyFor(name)); }catch(_){}
+      try{ SettingsStorage.removeItem(keyFor(name)); }catch(_){}
     }
     function setActive(name){
       if(!available) return;
-      try{ name == null ? window.localStorage.removeItem(POINTER) : window.localStorage.setItem(POINTER, name); }catch(_){}
+      try{ name == null ? SettingsStorage.removeItem(POINTER) : SettingsStorage.setItem(POINTER, name); }catch(_){}
     }
     function getActive(){
       if(!available) return null;
-      try{ return window.localStorage.getItem(POINTER); }catch(_){ return null; }
+      try{ return SettingsStorage.getItem(POINTER); }catch(_){ return null; }
     }
     return { available, read, write, remove, setActive, getActive };
   })();
@@ -2336,7 +2367,7 @@
     const clamp = v => Math.max(MIN, Math.min(MAX, Math.round(v)));
     let ms = 0;
     try{
-      const raw = window.localStorage.getItem(KEY);
+      const raw = SettingsStorage.getItem(KEY);
       if(raw != null && isFinite(Number(raw))) ms = clamp(Number(raw));
     }catch(_){}
     function set(value){
@@ -2344,7 +2375,7 @@
       if(!isFinite(next) || next === ms) return;
       const prev = ms;
       ms = next;
-      try{ window.localStorage.setItem(KEY, String(ms)); }catch(_){}
+      try{ SettingsStorage.setItem(KEY, String(ms)); }catch(_){}
       for(const fn of listeners) fn(prev, ms);
     }
     return {
@@ -2362,12 +2393,12 @@
   const DrumTapLatency = (() => {
     const KEY = "csm:drums.offset";
     let sec = 0;
-    try{ const v = Number(window.localStorage.getItem(KEY)); if(isFinite(v)) sec = v; }catch(_){}
+    try{ const v = Number(SettingsStorage.getItem(KEY)); if(isFinite(v)) sec = v; }catch(_){}
     function set(value){
       const next = Number(value);
       if(!isFinite(next)) return;
       sec = next;
-      try{ window.localStorage.setItem(KEY, String(sec)); }catch(_){}
+      try{ SettingsStorage.setItem(KEY, String(sec)); }catch(_){}
     }
     return { seconds: () => sec, set };
   })();
@@ -3275,7 +3306,7 @@
     const KEY = "csm:drums.on";
     let on = true;             // on＝メトロノーム画面でも鳴らす（端末に保存）
     let forced = () => false;  // ドラム入力を開いている間は常に鳴らす（開いているかは画面が持つ。bootstrap で配線）
-    try{ on = window.localStorage.getItem(KEY) !== "0"; }catch(_){}
+    try{ on = SettingsStorage.getItem(KEY) !== "0"; }catch(_){}
     const log = [];            // 予約した拍の頭 {time, len, gid, rep, cb}（時刻順）
     let flash = null;          // 発音時刻に合わせてパッドを光らせる（ドラム入力画面）
     let rangeStopped = null;   // 範囲の再生が止まったとき（対象が変わっての自動停止も含む）に画面へ知らせる
@@ -3372,7 +3403,7 @@
       hook, locate,
       clearLog(){ log.length = 0; },
       isOn: () => on,
-      setOn(v){ on = !!v; try{ window.localStorage.setItem(KEY, on ? "1" : "0"); }catch(_){} },
+      setOn(v){ on = !!v; try{ SettingsStorage.setItem(KEY, on ? "1" : "0"); }catch(_){} },
       forceWhen(fn){ forced = fn; },
       onFlash(fn){ flash = fn; },
       onRangeStop(fn){ rangeStopped = fn; },
@@ -3808,21 +3839,15 @@
       dirty = v;
       try{ onDirtyChange(v); }catch(_){}
     }
-    // 現在状態を評価して下書きを書く/消す（debounce 先の実体）
+    // 保存済みかどうかと独立に、曲一覧と選択中の曲をブラウザへ保持する。
     function persist(){
       const name = Store.getState().seqName;
       const cur = canonical();
       const nowDirty = SongService.dirty();
       if(activeName != null && activeName !== name) DraftGateway.remove(activeName);  // リネーム追従：旧キー掃除
-      if(nowDirty || SongService.list().length>1){
-        DraftGateway.write(name, cur);
-        DraftGateway.setActive(name);
-        activeName = name;
-      }else if(activeName != null){
-        DraftGateway.remove(activeName);
-        DraftGateway.setActive(null);
-        activeName = null;
-      }
+      DraftGateway.write(name, cur);
+      DraftGateway.setActive(name);
+      activeName = name;
       setDirty(nowDirty);
     }
     // Store 購読フック。名前やテンポはキーストロークごとに来るので debounce
@@ -3830,7 +3855,7 @@
       clearTimeout(timer);
       timer = setTimeout(persist, 300);
     }
-    // 保存/読込の成功時：今の状態を基準に据え直し、下書きを片付ける（＝クリーン）
+    // 保存/読込の成功時：保存状態を更新し、ブラウザ内の復元データも保持する。
     function markClean(){
       clearTimeout(timer);
       SongService.markSaved();
@@ -7066,7 +7091,7 @@
     }
 
     /* ---------- 音源・タップ補正 ---------- */
-    function kitPref(){ try{ const v = window.localStorage.getItem(KIT_KEY); return v == null ? DEFAULT_KIT : v; }catch(_){ return DEFAULT_KIT; } }
+    function kitPref(){ try{ const v = SettingsStorage.getItem(KIT_KEY); return v == null ? DEFAULT_KIT : v; }catch(_){ return DEFAULT_KIT; } }
     function loadKit(id){
       const stat = $("drKitStat");
       stat.textContent = id ? "読込中…" : "";
@@ -7254,7 +7279,7 @@
       kit.innerHTML = '<option value="' + DEFAULT_KIT + '">FluidR3 #1</option><option value="">内蔵の合成音</option>';
       const saved = kitPref();
       kit.value = [...kit.options].some(o => o.value === saved) ? saved : DEFAULT_KIT;
-      kit.addEventListener("change", () => { try{ window.localStorage.setItem(KIT_KEY, kit.value); }catch(_){} loadKit(kit.value); });
+      kit.addEventListener("change", () => { try{ SettingsStorage.setItem(KIT_KEY, kit.value); }catch(_){} loadKit(kit.value); });
       on("drCfgOpen", () => $("drCfg").classList.add("show"));
       on("drCfgClose", () => $("drCfg").classList.remove("show"));
       $("drCfg").addEventListener("click", e => { if(e.target === $("drCfg")) $("drCfg").classList.remove("show"); });
@@ -7362,7 +7387,10 @@
   const restoredDraft = DraftService.init({ onDirtyChange: () => SequenceView.applyTitle() });
   if(restoredDraft) IoView.say("前回の曲一覧と編集内容を復元しました", false);
   // 未保存のままページを離れようとしたら確認（PC は有効／モバイルはベストエフォート。保全は下書きが担保）
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")DraftService.persist();});
+  window.addEventListener("pagehide",()=>DraftService.persist());
   window.addEventListener("beforeunload", (e)=>{
+    DraftService.persist();
     if(!DraftService.isDirty()) return;
     e.preventDefault();
     e.returnValue = "";   // 仕様上これで確認ダイアログ（文言はブラウザ既定・カスタム不可）
