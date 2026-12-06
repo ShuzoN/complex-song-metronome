@@ -205,6 +205,9 @@
   .handle{width:24px;height:30px;flex:none;border:1px solid var(--rule);background:var(--panel);color:var(--dim);font-size:11px;line-height:1;display:grid;place-items:center;cursor:grab;touch-action:none}
   .handle:active{cursor:grabbing}
   .handle:disabled{opacity:.3;cursor:default}
+  .section-header.selected{background:#EFE8D7;border-top-color:var(--signal)}
+  .section-start{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 18px;font-size:12px}
+  .section-start button{padding:4px 8px}
   .section-header{flex-wrap:wrap;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 6px;border-top:2px solid var(--brass);margin-top:12px}
   .section-actions{display:flex;flex-wrap:wrap;gap:4px;width:100%}
   .section-header label{flex:1;min-width:0;font-size:12px}
@@ -847,6 +850,7 @@
     <label>BPM <input id="countBpm" type="number" min="50" max="250" step="1" value="120" aria-label="カウントのBPM"></label>
     <div id="countPulse"></div>
   </div>
+  <div class="section-start"><span id="sectionStartLabel">再生開始：曲の先頭</span><button type="button" id="sectionStartReset">曲の先頭から</button></div>
   <div class="lead-wrap">
     <div class="lead" id="lead">
       <span class="g-label">開始までの空白</span>
@@ -2055,7 +2059,7 @@
       seqName: "シーケンス1",
       groupSeq: 1,
       groups: [Domain.makeGroup({name:"リズムグループ1", rhythms:[{num:4,den:4}], reps:8})],
-      activeId: null,
+      activeId: null, selectedSectionId:null,
       preroll: 0, countIn:null
     };
     Object.assign(state, Domain.arrangeSections(state.groups));
@@ -2076,13 +2080,14 @@
       // 履歴に載せる編集状態のみを直列化（テンポ・preroll は対象外）
       snapshot(){
         return JSON.stringify({
-          seqName: state.seqName, countIn:state.countIn, sections: state.sections, groups: state.groups, activeId: state.activeId,
+          seqName: state.seqName, selectedSectionId:state.selectedSectionId, countIn:state.countIn, sections: state.sections, groups: state.groups, activeId: state.activeId,
           groupSeq: state.groupSeq, pickNum: state.pickNum, pickDen: state.pickDen
         });
       },
       restore(s){
         const d = JSON.parse(s);
         Object.assign(state, Domain.arrangeSections(d.groups,d.sections)); state.activeId = d.activeId; state.groupSeq = d.groupSeq;
+        state.selectedSectionId=d.selectedSectionId || null;
         state.countIn=Domain.normCount(d.countIn);
         state.pickNum = d.pickNum; state.pickDen = d.pickDen; state.seqName = d.seqName;
         if(state.activeId && !state.groups.some(g=>g.id===state.activeId)) state.activeId = null;
@@ -2846,7 +2851,7 @@
         const s=Store.getState();
         if(Transport.running() || s.sections.length<=1) return;
         HistoryService.commit();
-        Store.apply(()=>{s.sections=s.sections.filter(x=>x.id!==id);s.groups=s.groups.filter(g=>g.sectionId!==id);if(!s.groups.some(g=>g.id===s.activeId))s.activeId=null;},{render:true,idle:true});
+        Store.apply(()=>{s.sections=s.sections.filter(x=>x.id!==id);if(s.selectedSectionId===id)s.selectedSectionId=null;s.groups=s.groups.filter(g=>g.sectionId!==id);if(!s.groups.some(g=>g.id===s.activeId))s.activeId=null;},{render:true,idle:true});
       },
       duplicateGroup(id){
         HistoryService.commit();
@@ -2878,6 +2883,15 @@
       toggleActive(id){
         Store.apply(s => { s.activeId = (s.activeId === id) ? null : id; }, {render:true});
       },
+      selectSection(id){
+        const s=Store.getState();
+        if(id!=null && !s.groups.some(g=>g.sectionId===id && g.pattern.rhythms.length))return;
+        const restart=(Transport.running() || Transport.armKind()) && Transport.mode()==="all";
+        if((Transport.running() || Transport.armKind()) && !restart)return;
+        if(restart || VideoPadService.isPaused())Transport.stop(false);
+        Store.apply({selectedSectionId:id},{sectionSelection:true});
+        if(restart)Transport.start("all");
+      },
       setActive(id){                 // 選択（トグルせず必ずそのグループを対象に）：再生モードの頭出し対象
         Store.apply(s => { s.activeId = id; }, {render:true});
       },
@@ -2886,7 +2900,7 @@
         if(Transport.running()) Transport.stop(false);
         HistoryService.commit();                            // 読み込みも Undo で戻せる
         Store.apply(s => {
-          s.seqName = sequence.name; s.countIn=sequence.countIn;
+          s.seqName = sequence.name; s.countIn=sequence.countIn;s.selectedSectionId=null;
           s.groups = sequence.groups; s.sections=sequence.sections;
           s.groupSeq = sequence.groups.length;
           s.activeId = null;
@@ -4195,6 +4209,7 @@
     let soloTail = false;                     // solo 起点から末尾まで連続再生（全画面のグループ再生用。終端で止めず次グループへ）
     let armKind = null, pendingKind = null, waitTimer = null;   // 準備中（頭出し／再生待ち）
     let recording = false;                    // 全体レック（各 rep の頭で repCues を記録）
+    let songStartId=null;
     let resumeActiveId = null;                // 再生前にアクティブだったグループ
     let firstBeatTime = 0;                    // 最初の1打が鳴る時刻（空白があるとき）
     let cur = {gid:null, bar:-1, rep:0};
@@ -4237,6 +4252,9 @@
     }
     function firstGroupFor(kind){
       if(kind !== "all") return soloTarget();
+      const selected=recording ? null : Store.getState().selectedSectionId;
+      const first=Store.getState().groups.find(g=>selected && g.sectionId===selected && g.pattern.rhythms.length);
+      if(first)return first;
       return Domain.countGroup(Store.getState()) || Store.getState().groups.filter(g => g.pattern.rhythms.length)[0] || null;
     }
     function cueOf(kind){
@@ -4327,7 +4345,7 @@
       // 空白のぶん最初の予約を後ろへずらす。先読みスケジューラなので、
       // この間はクリックが1つも予約されず、時刻はサンプル精度で保たれる
       // 空白は「全体再生」かつ「動画の頭出しをしていないとき」だけ入れる（パッド/動画同期は skipWait）
-      const wait = (mode === "all" && !o.skipWait) ? view.readPreroll() / (VideoGateway.armed() ? SpeedService.rate() : 1) : 0;
+      const wait = (mode === "all" && !songStartId && !o.skipWait) ? view.readPreroll() / (VideoGateway.armed() ? SpeedService.rate() : 1) : 0;
       const adjust = o.adjust || 0;
       const lead = o.lead || 0;               // 即時再生（動画なし全体再生）の準備ディレイ。約1秒後から鳴らす
       // 助走カウントイン（動画同期時のみ）：前グループ末尾の1〜2小節を downbeat の手前に実際の拍子で
@@ -4342,7 +4360,7 @@
       const start = Math.max(t0 + 0.005, t0 + 0.02 + wait + ciDur + adjust + lead);
       // 開始 index：pad などが明示指定すればそれ。全画面グループ再生（soloTail）は曲全体タイムライン上の
       // 対象グループ先頭から。ふつうの全体再生は 0（曲頭）。o.index は 0 も有効値なので != null で判定する。
-      const baseIndex = (soloTail && soloId != null) ? PlaybackService.firstIndexOf(soloId) : 0;
+      const baseIndex = mode==="all" && songStartId ? PlaybackService.firstIndexOf(songStartId) : (soloTail && soloId != null) ? PlaybackService.firstIndexOf(soloId) : 0;
       const startIndex = (o.index != null) ? o.index : baseIndex;
       PlaybackScheduler.setLoop(loopGroup && !VideoGateway.armed());
       PlaybackScheduler.primeAtIndex(start, startIndex);
@@ -4401,6 +4419,7 @@
     }
     /* --- 再生の入口：動画があれば、動画が実際に鳴り出してから刻み始める --- */
     function start(kind, opts){
+      songStartId=kind==="all" && !recording && Store.getState().selectedSectionId ? firstGroupFor("all")?.id || null : null;
       if(kind !== "all" && !soloTarget()) return;
       if(kind === "all" && !PlaybackScheduler.plan().length) return;
       loopGroup = isSoloMode(kind) && !!(opts && opts.loop);
@@ -5180,6 +5199,15 @@
       render();
     }
 
+    function updateSectionSelection(){
+      const s=state(), section=s.sections.find(x=>x.id===s.selectedSectionId);
+      groupsEl.querySelectorAll(".section-header").forEach(el=>{
+        const selected=el.dataset.sectionId===s.selectedSectionId;el.classList.toggle("selected",selected);el.setAttribute("aria-current",String(selected));
+      });
+      $("sectionStartLabel").textContent="再生開始："+(section ? section.name : "曲の先頭");
+      pbPlay.title=section ? section.name+"の先頭から曲の最後まで再生" : "曲の先頭から再生";
+      $("sectionStartReset").disabled=!section;
+    }
     function summary(){
       const c = Domain.summaryCounts(state().groups);
       seqSum.textContent = c.groups + " グループ ・ 全 " + c.bars + " 小節";
@@ -5211,6 +5239,12 @@
 
       st.sections.forEach((section,si)=>{
         const header=document.createElement("div"); header.className="section-header";
+        header.dataset.sectionId=section.id;header.tabIndex=0;
+        header.setAttribute("aria-label",section.name+"から全体再生を開始");
+        header.addEventListener("click",e=>{if(!e.target.closest("button"))SequenceService.selectSection(section.id);});
+        header.addEventListener("keydown",e=>{
+          if((e.key==="Enter" || e.key===" ") && e.target===header){e.preventDefault();SequenceService.selectSection(section.id);}
+        });
         const name=document.createElement("input");name.type="text";name.value=section.name;name.disabled=running;
         name.setAttribute("aria-label","区間名");name.addEventListener("change",()=>SequenceService.renameSection(section.id,name.value));
         const actions=document.createElement("div");actions.className="section-actions";
@@ -5242,6 +5276,7 @@
         if(input && !input.disabled) input.focus({preventScroll:true});
       }
       CountView.render();
+      updateSectionSelection();
       summary();
       TransportView.update();
       updateHistory();
@@ -5273,6 +5308,8 @@
     }
 
     function bind(){
+      Store.subscribe(updateSectionSelection);
+      $("sectionStartReset").addEventListener("click",()=>SequenceService.selectSection(null));
       // カード外の余白だけで閉じる。capture でカード自身の再描画より先に判定する。
       document.addEventListener("click", e=>{
         if(!state().activeId || Transport.running() || Transport.armKind()) return;
@@ -5628,7 +5665,12 @@
     }
     function center(){
       SoundGateway.ensure();
-      if(VideoGateway.ready()){ VideoPadService.togglePause(); return; }   // 動画あり：tap-pad / HUD と同じ統括
+      if(VideoGateway.ready()){
+        if(!Transport.running() && !VideoPadService.isPaused() && !Transport.armKind() && state().selectedSectionId) Transport.start("all");
+        else if(Transport.armKind())Transport.armCancel();
+        else VideoPadService.togglePause();
+        return;
+      }   // 動画あり：tap-pad / HUD と同じ統括
       if(Transport.armKind()) Transport.armCancel();                       // 動画なし：全体再生の開始/停止
       else Transport.running() ? Transport.stop(false) : Transport.start("all");
     }
@@ -5949,7 +5991,8 @@
         if(!seg || !seg.dataset.id) return;
         if(Transport.running() || Transport.armKind() || VideoPadService.isPaused() || VideoPadService.isBusy()) Transport.stop(false);
         userBrowseUntil=0;tlBrowseUntil=0;instantNext=true;
-        SequenceService.setActive(seg.dataset.id);sync();
+        SequenceService.setActive(seg.dataset.id);
+        SequenceService.selectSection(seg.dataset.sectionId==="__song_count_section__" ? null : seg.dataset.sectionId);sync();
       });
       // ダイアログ（earphone delay）が開いていれば Esc はそちらを閉じるだけにする
       document.addEventListener("keydown", e=>{ if(e.key === "Escape" && opened && !document.querySelector("dialog[open]")) close(); });
