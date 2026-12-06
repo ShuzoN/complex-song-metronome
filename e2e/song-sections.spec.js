@@ -25,3 +25,29 @@ test('independent sections own rhythm groups and export their playback order',as
   await expect(first.getByRole('button',{name:'停止',exact:true})).toBeVisible();
   await first.getByRole('button',{name:'停止',exact:true}).click();
 });
+
+test('rhythm cards have no names, move between sections, and practice headings show sections only',async({app,page})=>{
+  await page.getByLabel('区間名',{exact:true}).fill('Aメロ');
+  await page.getByLabel('区間名',{exact:true}).press('Tab');
+  await page.getByRole('button',{name:'＋ リズムグループ',exact:true}).click();
+  await page.locator('#addGroupBtn').click();
+  await page.getByLabel('区間名',{exact:true}).nth(1).fill('Bメロ');
+  await page.getByLabel('区間名',{exact:true}).nth(1).press('Tab');
+  await expect(page.locator('.group .g-name,.group .g-title')).toHaveCount(0);
+  const doc=await app.exportDoc();
+  const target=doc.sections[0].id;
+  // Runtime IDs are intentionally independent of serialized IDs; select by the visible section name.
+  const move=page.getByLabel('別の区間へ移動',{exact:true});
+  const option=await move.locator('option').filter({hasText:'Aメロ'}).getAttribute('value');
+  await move.selectOption(option);
+  const moved=await app.exportDoc();
+  expect(moved.groups.filter(g=>g.sectionId===target)).toHaveLength(3);
+  await app.click('fsBtn');
+  await expect(page.locator('#fsTimeline .fs-lbl')).toHaveText(['Aメロ','Bメロ']);
+  await expect(page.locator('#fsTrack .fs-gsep-name')).toHaveText(['Aメロ']);
+  await expect(page.locator('#fsTrack .fs-group-region')).toHaveCount(1);
+  await expect(page.locator('#fsTrack .fs-fbar')).toHaveCount(3);
+  await page.getByRole('button',{name:'Aメロの先頭へ移動',exact:true}).click();
+  await expect(page.locator('#fsTimeline .fs-seg.cur .fs-lbl')).toHaveText('Aメロ');
+  await app.click('fsClose');
+});

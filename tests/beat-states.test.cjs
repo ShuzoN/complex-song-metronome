@@ -980,3 +980,20 @@ test('practice stop keeps the current group and repeated play starts from that g
   vm.runInContext('center(); center(); center();',ctx);
   assert.equal(vm.runInContext('JSON.stringify(starts)',ctx),'["second","second"]');
 });
+
+test('moving a rhythm to another section keeps its settings and is undoable',()=>{
+  const run=load(['Domain','Store','HistoryService','SequenceService']);
+  run(`const Transport={running:()=>false};
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const first=Store.getState().sections[0].id;
+    const id=Store.getState().groups[0].id;
+    Store.getState().groups[0].bpm=179;
+    SequenceService.addSection();
+    const second=Store.getState().sections[1].id;
+    SequenceService.moveGroupToSection(id,second);`);
+  assert.equal(run('Store.findGroup(id).sectionId===second'),true);
+  assert.equal(run('Store.findGroup(id).bpm'),179);
+  assert.equal(run('Store.getState().groups.at(-1).id===id'),true);
+  run('HistoryService.undo()');
+  assert.equal(run('Store.findGroup(id).sectionId===first'),true);
+});
