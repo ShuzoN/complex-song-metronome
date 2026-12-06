@@ -5521,6 +5521,23 @@
   const TransportView = (() => {
     /* 拍ドット。拍ごとに .bgroup でくくるので、折り返しても拍のまとまりが縦に揃う。
        .beat は文書順＝通し発音番号の順で、setBeatDot の index と一致する（描画のたびに控えておく） */
+    let followedSectionId=null;
+    function followPlayingSection(cur){
+      if(!Transport.running() || Transport.mode()!=="all"){followedSectionId=null;return;}
+      if(FullscreenView.isOpen() || DrumView.isOpen())return;
+      const g=findGroup(cur.gid);
+      const sectionId=g && g.sectionId;
+      if(!sectionId || sectionId===followedSectionId)return;
+      const target=cur.gid==="__song_count__" ? $("countPulse").closest(".song-count")
+        : [...groupsEl.querySelectorAll(".section-region")].find(el=>el.dataset.sectionId===sectionId);
+      const content=groupsEl.closest(".content");
+      if(!target || !content)return;
+      followedSectionId=sectionId;
+      const box=content.getBoundingClientRect(), region=target.getBoundingClientRect();
+      if(region.top>=box.top+8 && region.bottom<=box.bottom-8)return;
+      content.scrollTo({top:Math.max(0,content.scrollTop+region.top-box.top-8),
+        behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
+    }
     let beatNodes = [];
     function paintBeats(bar){
       beatsEl.innerHTML = "";
@@ -5570,6 +5587,7 @@
 
     function highlight(){
       const running = Transport.running(), cur = Transport.cur();
+      followPlayingSection(cur);
       $("countPulse").closest(".song-count").classList.toggle("playing",running && cur.gid==="__song_count__");
       [...groupsEl.querySelectorAll(".group")].forEach(card=>{
         const g = findGroup(card.dataset.id);
