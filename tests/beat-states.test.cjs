@@ -967,7 +967,7 @@ test('practice stop keeps the current group and repeated play starts from that g
     const SoundGateway={ensure(){}};
     const VideoGateway={ready:()=>false};
     const VideoPadService={isPaused:()=>false};
-    const Transport={running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
+    const Transport={armKind:()=>null,running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
     const findGroup=id=>({id});
     const SequenceService={setActive:id=>selected=id};
     const context=()=>({g:findGroup(selected)});
@@ -979,4 +979,52 @@ test('practice stop keeps the current group and repeated play starts from that g
   assert.equal(vm.runInContext('running',ctx),false);
   vm.runInContext('center(); center(); center();',ctx);
   assert.equal(vm.runInContext('JSON.stringify(starts)',ctx),'["second","second"]');
+});
+
+test('song count is normalized, saved and restored without adding a section',()=>{
+  const run=load(['Domain','Yaml','SequenceMapper']);
+  run(`const seq=Domain.makeSequence({tempo:179,countIn:{beats:6,bpm:80},groups:[Domain.makeGroup({})]});
+    const restored=SequenceMapper.toEntity(Yaml.parse(Yaml.stringify(SequenceMapper.toDto(seq)))).sequence;`);
+  assert.equal(run('JSON.stringify(restored.countIn)'),'{"beats":6,"bpm":80}');
+  assert.equal(run('restored.groups.length'),1);
+  assert.equal(run('Domain.makeSequence({}).countIn'),null);
+  assert.equal(run('Domain.normCount({beats:0,bpm:80})'),null);
+  assert.equal(run('JSON.stringify(Domain.normCount({beats:99,bpm:999}))'),'{"beats":32,"bpm":250}');
+});
+
+test('song count uses the same timeline and scheduler with an independent BPM',()=>{
+  const run=playbackHarness();
+  run(`state.countIn={beats:4,bpm:60};Transport.start('all');PlaybackScheduler.pump(6);`);
+  assert.equal(run('Transport.running()'),true);
+  assert.equal(run('PlaybackService.count()'),6);
+  assert.equal(run('PlaybackService.at(0).gid'),'__song_count__');
+  assert.equal(run('PlaybackService.at(4).gid===group.id'),true);
+  assert.equal(run('Math.abs(clicks[1].time-clicks[0].time-1)<1e-9'),true);
+  assert.equal(run('Math.abs(clicks[4].time-clicks[3].time-1)<1e-9'),true);
+  assert.equal(run('Math.abs(clicks[5].time-clicks[4].time-0.5)<1e-9'),true);
+  run('Transport.stop(false)');
+  assert.equal(run('Transport.running()'),false);
+  assert.equal(run('PlaybackScheduler.queue.length'),0);
+  run("Transport.start('section')");
+  assert.equal(run('PlaybackService.at(0).gid===group.id'),true);
+});
+
+test('video playback uses its normal start path and count beats are part of the song timeline',()=>{
+  const run=playbackHarness(true);
+  run(`VideoSync.startFromTop=()=>seeks.push(0);state.countIn={beats:2,bpm:80};Transport.start('all');`);
+  assert.equal(run('JSON.stringify(seeks)'),'[0]');
+  run("Transport.clearArm();Transport.beginPlayback('all');");
+  assert.equal(run('PlaybackService.at(0).gid'),'__song_count__');
+  assert.equal(run('PlaybackService.at(0).gbpm'),80);
+  assert.equal(run('PlaybackService.at(2).gid===group.id'),true);
+});
+
+test('a recorded song cue keeps its alignment when count beats precede it',()=>{
+  const run=playbackHarness(true);
+  run(`group.cue=12;state.countIn={beats:4,bpm:120};
+    PlaybackService.update('all',null);
+    Transport.start('all');`);
+  assert.equal(run('PlaybackService.at(0).vt'),10);
+  assert.equal(run('PlaybackService.at(4).vt'),12);
+  assert.equal(run('JSON.stringify(seeks)'),'[10]');
 });
