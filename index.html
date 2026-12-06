@@ -208,6 +208,11 @@
   .handle:active{cursor:grabbing}
   .handle:disabled{opacity:.3;cursor:default}
   .section-region{display:flex;flex-direction:column;gap:6px;padding:0 6px 8px;border:1px solid var(--rule);margin-top:10px;cursor:pointer}
+  .section-region.section-dragging{opacity:.5;border-style:dashed}
+  .section-region.section-drop-before{box-shadow:0 -3px 0 var(--signal)}
+  .section-region.section-drop-after{box-shadow:0 3px 0 var(--signal)}
+  .section-header .section-handle{width:32px;height:32px;padding:0;touch-action:none;cursor:grab;font-size:18px}
+  .section-header .section-handle:active{cursor:grabbing}
   .section-region.selected{border-color:var(--signal);background:#F4EFE3}
   .section-region .section-header{margin-top:0}
   .section-header.selected{background:#EFE8D7;border-top-color:var(--signal)}
@@ -2915,6 +2920,15 @@
         HistoryService.commit();
         Store.apply(()=>{[s.sections[i],s.sections[j]]=[s.sections[j],s.sections[i]];Object.assign(s,Domain.arrangeSections(s.groups,s.sections));},{render:true,idle:true});
       },
+      reorderSection(id,to){
+        const s=Store.getState(), from=s.sections.findIndex(x=>x.id===id);
+        if(Transport.running() || Transport.armKind() || from<0 || !Number.isInteger(to) || to<0 || to>=s.sections.length || from===to) return;
+        HistoryService.commit();
+        Store.apply(()=>{
+          const [section]=s.sections.splice(from,1);s.sections.splice(to,0,section);
+          Object.assign(s,Domain.arrangeSections(s.groups,s.sections));
+        },{render:true,idle:true});
+      },
       removeSection(id){
         const s=Store.getState();
         if(Transport.running() || s.sections.length<=1) return;
@@ -5268,6 +5282,47 @@
       render();
     }
 
+    function startSectionDrag(e,section,region){
+      if(e.button!==0 || Transport.running() || Transport.armKind() || state().sections.length<2) return;
+      e.preventDefault();e.stopPropagation();
+      const handle=e.currentTarget, content=groupsEl.closest(".content");
+      const others=[...groupsEl.querySelectorAll(".section-region")].filter(el=>el!==region);
+      let y=e.clientY, target=state().sections.findIndex(s=>s.id===section.id), frame;
+      const clear=()=>others.forEach(el=>el.classList.remove("section-drop-before","section-drop-after"));
+      function update(){
+        if(!region.isConnected || Transport.running() || Transport.armKind()){finish(false);return;}
+        const bounds=content.getBoundingClientRect();
+        const delta=y<bounds.top+40 ? -12 : y>bounds.bottom-40 ? 12 : 0;
+        if(delta)content.scrollTop+=delta;
+        target=others.filter(el=>{const r=el.getBoundingClientRect();return y>r.top+r.height/2;}).length;
+        clear();
+        if(target<others.length)others[target].classList.add("section-drop-before");
+        else others[others.length-1].classList.add("section-drop-after");
+        frame=requestAnimationFrame(update);
+      }
+      function move(event){y=event.clientY;}
+      function up(){finish(true);}
+      function cancel(){finish(false);}
+      function key(event){if(event.key==="Escape"){event.preventDefault();finish(false);}}
+      function finish(commit){
+        cancelAnimationFrame(frame);clear();region.classList.remove("section-dragging");
+        handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",up);
+        handle.removeEventListener("pointercancel",cancel);handle.removeEventListener("lostpointercapture",cancel);
+        document.removeEventListener("keydown",key);
+        if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId);
+        if(commit){
+          SequenceService.reorderSection(section.id,target);
+          const next=[...groupsEl.querySelectorAll(".section-region")].find(el=>el.dataset.sectionId===section.id);
+          if(next)next.querySelector(".section-handle").focus({preventScroll:true});
+        }
+      }
+      handle.setPointerCapture(e.pointerId);region.classList.add("section-dragging");
+      handle.addEventListener("pointermove",move);handle.addEventListener("pointerup",up);
+      handle.addEventListener("pointercancel",cancel);handle.addEventListener("lostpointercapture",cancel);
+      document.addEventListener("keydown",key);
+      frame=requestAnimationFrame(update);
+    }
+
     function updateSectionSelection(){
       const s=state(), section=s.sections.find(x=>x.id===s.selectedSectionId);
       groupsEl.querySelectorAll(".section-header, .section-region").forEach(el=>{
@@ -5336,7 +5391,20 @@
         action("↑",()=>SequenceService.moveSection(section.id,-1),running || si===0);
         action("↓",()=>SequenceService.moveSection(section.id,1),running || si===st.sections.length-1);
         action("区間を削除",()=>SequenceService.removeSection(section.id),running || st.sections.length===1);
-        header.append(name,actions);region.appendChild(header);
+        const handle=document.createElement("button");handle.type="button";handle.className="handle section-handle";handle.textContent="⠿";
+        handle.disabled=running || !!Transport.armKind() || st.sections.length<2;
+        handle.setAttribute("aria-label",section.name+"を並び替え（ドラッグ、または上下キー）");
+        handle.title="区間全体をドラッグして並び替え（上下キーでも移動）";
+        handle.addEventListener("pointerdown",e=>startSectionDrag(e,section,region));
+        handle.addEventListener("click",e=>e.stopPropagation());
+        handle.addEventListener("keydown",e=>{
+          if(e.key!=="ArrowUp" && e.key!=="ArrowDown")return;
+          e.preventDefault();e.stopPropagation();
+          SequenceService.reorderSection(section.id,si+(e.key==="ArrowUp" ? -1 : 1));
+          const next=[...groupsEl.querySelectorAll(".section-region")].find(el=>el.dataset.sectionId===section.id);
+          if(next)next.querySelector(".section-handle").focus();
+        });
+        header.append(handle,name,actions);region.appendChild(header);
         members.forEach(g=>region.appendChild(GroupView.card(g,st.groups.indexOf(g))));
         groupsEl.appendChild(region);
       });

@@ -1077,3 +1077,27 @@ test('standard clicks override accents and mutes across meters without changing 
   assert.equal(run('BeatClickService.level(state.groups[0].pattern.rhythms[0],0,0)'), 'mute');
   assert.equal(run('BeatClickService.level(state.groups[0].pattern.rhythms[0],1,1)'), 'accent');
 });
+
+test('section drag reordering moves all members once, preserves selection and supports undo',()=>{
+  const run=load(['Domain','Store','HistoryService','SequenceService']);
+  run(`let busy=false,armed=null;
+    const Transport={running:()=>busy,armKind:()=>armed};
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    SequenceService.addGroup(Store.getState().sections[0].id);
+    SequenceService.addSection();SequenceService.addSection();
+    const original=Store.snapshot(), id=Store.getState().sections[0].id;
+    const members=Store.getState().groups.filter(g=>g.sectionId===id).map(g=>g.id).join(',');
+    Store.apply({selectedSectionId:id});
+    SequenceService.reorderSection(id,2);`);
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+  assert.equal(run("Store.getState().groups.slice(-2).map(g=>g.id).join(',')===members"),true);
+  assert.equal(run('Store.getState().selectedSectionId===id'),true);
+  run('HistoryService.undo()');
+  assert.equal(run('Store.getState().sections[0].id===id'),true);
+  run('HistoryService.redo()');
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+  run(`busy=true;SequenceService.reorderSection(id,0);busy=false;armed='all';SequenceService.reorderSection(id,0);`);
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+  run(`armed=null;SequenceService.reorderSection(id,-1);SequenceService.reorderSection(id,3);SequenceService.reorderSection('missing',0);`);
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+});
