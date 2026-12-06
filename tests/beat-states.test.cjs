@@ -992,28 +992,39 @@ test('song count is normalized, saved and restored without adding a section',()=
   assert.equal(run('JSON.stringify(Domain.normCount({beats:99,bpm:999}))'),'{"beats":32,"bpm":250}');
 });
 
-test('song count uses its own BPM, precedes the song, and cancellation prevents starting',()=>{
+test('song count uses the same timeline and scheduler with an independent BPM',()=>{
   const run=playbackHarness();
-  run(`let callback=null;
-    ClockGateway.every=(ms,fn)=>{callback=fn;return()=>{if(callback===fn)callback=null;}};
-    state.countIn={beats:4,bpm:60};Transport.start('all');
-    for(let i=1;i<=168;i++){now=i*0.025;if(callback)callback();}`);
-  assert.equal(run('JSON.stringify(clicks.slice(0,4).map(e=>Math.round(e.time*100)/100))'),'[0.02,1.02,2.02,3.02]');
+  run(`state.countIn={beats:4,bpm:60};Transport.start('all');PlaybackScheduler.pump(6);`);
   assert.equal(run('Transport.running()'),true);
-  assert.equal(run('clicks[4].time>=4'),true);
-  run(`Transport.stop(false);Transport.start('all');Transport.armCancel();
-    now=20;if(callback)callback();`);
+  assert.equal(run('PlaybackService.count()'),6);
+  assert.equal(run('PlaybackService.at(0).gid'),'__song_count__');
+  assert.equal(run('PlaybackService.at(4).gid===group.id'),true);
+  assert.equal(run('Math.abs(clicks[1].time-clicks[0].time-1)<1e-9'),true);
+  assert.equal(run('Math.abs(clicks[4].time-clicks[3].time-1)<1e-9'),true);
+  assert.equal(run('Math.abs(clicks[5].time-clicks[4].time-0.5)<1e-9'),true);
+  run('Transport.stop(false)');
   assert.equal(run('Transport.running()'),false);
-  assert.equal(run('Transport.armKind()'),null);
+  assert.equal(run('PlaybackScheduler.queue.length'),0);
+  run("Transport.start('section')");
+  assert.equal(run('PlaybackService.at(0).gid===group.id'),true);
 });
 
-test('video playback is requested only after the song count completes',()=>{
+test('video playback uses its normal start path and count beats are part of the song timeline',()=>{
   const run=playbackHarness(true);
-  run(`let callback=null;
-    ClockGateway.every=(ms,fn)=>{callback=fn;return()=>{if(callback===fn)callback=null;}};
-    VideoSync.startFromTop=()=>seeks.push(0);
-    state.countIn={beats:2,bpm:120};Transport.start('all');`);
-  assert.equal(run('seeks.length'),0);
-  run('for(let i=1;i<=42;i++){now=i*0.025;if(callback)callback();}');
+  run(`VideoSync.startFromTop=()=>seeks.push(0);state.countIn={beats:2,bpm:80};Transport.start('all');`);
   assert.equal(run('JSON.stringify(seeks)'),'[0]');
+  run("Transport.clearArm();Transport.beginPlayback('all');");
+  assert.equal(run('PlaybackService.at(0).gid'),'__song_count__');
+  assert.equal(run('PlaybackService.at(0).gbpm'),80);
+  assert.equal(run('PlaybackService.at(2).gid===group.id'),true);
+});
+
+test('a recorded song cue keeps its alignment when count beats precede it',()=>{
+  const run=playbackHarness(true);
+  run(`group.cue=12;state.countIn={beats:4,bpm:120};
+    PlaybackService.update('all',null);
+    Transport.start('all');`);
+  assert.equal(run('PlaybackService.at(0).vt'),10);
+  assert.equal(run('PlaybackService.at(4).vt'),12);
+  assert.equal(run('JSON.stringify(seeks)'),'[10]');
 });
