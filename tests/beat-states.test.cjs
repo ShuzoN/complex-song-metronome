@@ -967,7 +967,7 @@ test('practice stop keeps the current group and repeated play starts from that g
     const SoundGateway={ensure(){}};
     const VideoGateway={ready:()=>false};
     const VideoPadService={isPaused:()=>false};
-    const Transport={running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
+    const Transport={armKind:()=>null,running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
     const findGroup=id=>({id});
     const SequenceService={setActive:id=>selected=id};
     const context=()=>({g:findGroup(selected)});
@@ -979,4 +979,41 @@ test('practice stop keeps the current group and repeated play starts from that g
   assert.equal(vm.runInContext('running',ctx),false);
   vm.runInContext('center(); center(); center();',ctx);
   assert.equal(vm.runInContext('JSON.stringify(starts)',ctx),'["second","second"]');
+});
+
+test('song count is normalized, saved and restored without adding a section',()=>{
+  const run=load(['Domain','Yaml','SequenceMapper']);
+  run(`const seq=Domain.makeSequence({tempo:179,countIn:{beats:6,bpm:80},groups:[Domain.makeGroup({})]});
+    const restored=SequenceMapper.toEntity(Yaml.parse(Yaml.stringify(SequenceMapper.toDto(seq)))).sequence;`);
+  assert.equal(run('JSON.stringify(restored.countIn)'),'{"beats":6,"bpm":80}');
+  assert.equal(run('restored.groups.length'),1);
+  assert.equal(run('Domain.makeSequence({}).countIn'),null);
+  assert.equal(run('Domain.normCount({beats:0,bpm:80})'),null);
+  assert.equal(run('JSON.stringify(Domain.normCount({beats:99,bpm:999}))'),'{"beats":32,"bpm":250}');
+});
+
+test('song count uses its own BPM, precedes the song, and cancellation prevents starting',()=>{
+  const run=playbackHarness();
+  run(`let callback=null;
+    ClockGateway.every=(ms,fn)=>{callback=fn;return()=>{if(callback===fn)callback=null;}};
+    state.countIn={beats:4,bpm:60};Transport.start('all');
+    for(let i=1;i<=168;i++){now=i*0.025;if(callback)callback();}`);
+  assert.equal(run('JSON.stringify(clicks.slice(0,4).map(e=>Math.round(e.time*100)/100))'),'[0.02,1.02,2.02,3.02]');
+  assert.equal(run('Transport.running()'),true);
+  assert.equal(run('clicks[4].time>=4'),true);
+  run(`Transport.stop(false);Transport.start('all');Transport.armCancel();
+    now=20;if(callback)callback();`);
+  assert.equal(run('Transport.running()'),false);
+  assert.equal(run('Transport.armKind()'),null);
+});
+
+test('video playback is requested only after the song count completes',()=>{
+  const run=playbackHarness(true);
+  run(`let callback=null;
+    ClockGateway.every=(ms,fn)=>{callback=fn;return()=>{if(callback===fn)callback=null;}};
+    VideoSync.startFromTop=()=>seeks.push(0);
+    state.countIn={beats:2,bpm:120};Transport.start('all');`);
+  assert.equal(run('seeks.length'),0);
+  run('for(let i=1;i<=42;i++){now=i*0.025;if(callback)callback();}');
+  assert.equal(run('JSON.stringify(seeks)'),'[0]');
 });

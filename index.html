@@ -131,6 +131,10 @@
   /* sequence header */
   .seq-head{border-top:1px solid var(--ink);padding:13px 14px 0}
   .seq-top{display:flex;align-items:center;gap:10px}
+  .song-count{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 18px;border-bottom:1px solid var(--rule);font-size:12px}
+  .song-count strong,.song-count small{width:100%}
+  .song-count small{color:var(--dim)}
+  .song-count input,.song-count select{height:30px;width:52px;background:var(--panel);border:1px solid var(--rule);color:var(--ink);padding:2px}
   .song-library{flex-wrap:wrap;display:flex;align-items:center;gap:8px;padding:8px 0}
   .song-library label{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
   .song-library select{flex:1;min-width:0;height:32px;background:var(--panel);color:var(--ink);border:1px solid var(--rule)}
@@ -837,6 +841,13 @@
     <p class="io-msg" id="ioMsg" role="status" hidden></p>
   </div>
 
+  <div class="song-count" role="group" aria-label="曲の先頭カウント">
+    <strong>カウント（曲の先頭）</strong>
+    <label><input id="countBeats" type="number" min="0" max="32" step="1" value="0" aria-label="カウントの拍数"> 拍</label>
+    <label>BPM <input id="countBpm" type="number" min="50" max="250" step="1" value="120" aria-label="カウントのBPM"></label>
+    <small>0拍でカウントなし・曲本体とは別のBPM</small>
+    <span id="countProgress" role="status" aria-live="polite" hidden></span>
+  </div>
   <div class="lead-wrap">
     <div class="lead" id="lead">
       <span class="g-label">開始までの空白</span>
@@ -1985,6 +1996,10 @@
       }));
       return {sections:result,groups:ordered};
     }
+    function normCount(value){
+      if(!value || !Number(value.beats) || Number(value.beats)<0) return null;
+      return {beats:clampInt(value.beats,1,32,4),bpm:clampTempo(value.bpm,120)};
+    }
     // Sequence entity：バラバラの name/tempo/preroll/video/groups を1つに正規化する
     function makeSequence(spec){
       spec = spec || {};
@@ -1994,6 +2009,7 @@
         name: (spec.name == null || String(spec.name) === "") ? "無題のシーケンス" : String(spec.name),
         tempo: clampTempo(spec.tempo, 120),
         preroll: isNaN(pre) ? 0 : Math.min(60, Math.max(0, pre)),
+        countIn: normCount(spec.countIn),
         video: spec.video == null ? null : spec.video,
         groups: arranged.groups, sections: arranged.sections
       };
@@ -2013,7 +2029,7 @@
       isDefaultTupletAccent, isTupletHead, tupletAccentDto,
       pulses, beatOfPulse, subOfPulse, clickLevel,
       termFor, makePattern, makeGroup, cloneGroup,
-      arrangeSections, makeSequence, summaryCounts, totalBars
+      normCount, arrangeSections, makeSequence, summaryCounts, totalBars
     };
   })();
 
@@ -2033,7 +2049,7 @@
       groupSeq: 1,
       groups: [Domain.makeGroup({name:"リズムグループ1", rhythms:[{num:4,den:4}], reps:8})],
       activeId: null,
-      preroll: 0
+      preroll: 0, countIn:null
     };
     Object.assign(state, Domain.arrangeSections(state.groups));
     state.activeId = state.groups[0].id;
@@ -2053,13 +2069,14 @@
       // 履歴に載せる編集状態のみを直列化（テンポ・preroll は対象外）
       snapshot(){
         return JSON.stringify({
-          seqName: state.seqName, sections: state.sections, groups: state.groups, activeId: state.activeId,
+          seqName: state.seqName, countIn:state.countIn, sections: state.sections, groups: state.groups, activeId: state.activeId,
           groupSeq: state.groupSeq, pickNum: state.pickNum, pickDen: state.pickDen
         });
       },
       restore(s){
         const d = JSON.parse(s);
         Object.assign(state, Domain.arrangeSections(d.groups,d.sections)); state.activeId = d.activeId; state.groupSeq = d.groupSeq;
+        state.countIn=Domain.normCount(d.countIn);
         state.pickNum = d.pickNum; state.pickDen = d.pickDen; state.seqName = d.seqName;
         if(state.activeId && !state.groups.some(g=>g.id===state.activeId)) state.activeId = null;
       }
@@ -2191,6 +2208,7 @@
                  "name: " + scalarStr(dto.name), "tempo: " + dto.tempo];
       if(dto.preroll != null) L.push("preroll: " + dto.preroll.toFixed(2));
       if(dto.video) L.push("video: " + scalarStr(dto.video));
+      if(dto.countIn) L.push("countIn:", "  beats: "+dto.countIn.beats,"  bpm: "+dto.countIn.bpm);
       if(dto.sections){
         L.push("", "sections:");
         dto.sections.forEach(x=>{ L.push("  - id: " + scalarStr(x.id), "    name: " + scalarStr(x.name)); });
@@ -2771,6 +2789,11 @@
         const bpm = Math.min(Domain.MAX, Math.max(Domain.MIN, Math.round(v * 10) / 10));
         Store.apply({bpm}, {tempo:true, idle:true, from});
       },
+      setCountIn(value){
+        if(Transport.running() || Transport.armKind())return;
+        HistoryService.commit();
+        Store.apply({countIn:Domain.normCount(value)},{render:true,idle:true});
+      },
       setPreroll(raw){              // 空白（秒）。0..60 に丸めて 2桁へ。meta で入力欄も整形
         let v = Number(raw);
         if(isNaN(v)) v = 0;
@@ -2856,7 +2879,7 @@
         if(Transport.running()) Transport.stop(false);
         HistoryService.commit();                            // 読み込みも Undo で戻せる
         Store.apply(s => {
-          s.seqName = sequence.name;
+          s.seqName = sequence.name; s.countIn=sequence.countIn;
           s.groups = sequence.groups; s.sections=sequence.sections;
           s.groupSeq = sequence.groups.length;
           s.activeId = null;
@@ -3557,6 +3580,7 @@
         tempo: seq.tempo,
         preroll: (seq.preroll > 0) ? seq.preroll : null,
         video: seq.video || null,
+        countIn:seq.countIn || null,
         sections: (seq.sections || []).map((x,i)=>({id:"section-"+(i+1),name:x.name})),
         groups: seq.groups.map(g => {
           // アクセントが既定（先頭拍のみ）から外れている、連符が付いている、連符アクセント位置をずらしている
@@ -3630,7 +3654,7 @@
       if(!groups.length){ groups.push(Domain.makeGroup({name:"リズムグループ1", reps:1})); notes.push("グループが空だったので、4/4拍子を持つグループを1つ作りました"); }
       if(dropped) notes.push(dropped + " 件の拍子は読み込めませんでした（分母・分子とも " + Domain.DEN_MIN + "〜" + Domain.DEN_MAX + " の整数です）");
 
-      const sequence = Domain.makeSequence({ name: doc.name, tempo: doc.tempo, preroll: doc.preroll, video: doc.video, groups, sections:doc.sections });
+      const sequence = Domain.makeSequence({ name: doc.name, tempo: doc.tempo, preroll: doc.preroll, countIn:doc.countIn, video: doc.video, groups, sections:doc.sections });
       return { sequence, notes, rawVideo: doc.video };
     }
     return { toDto, toEntity };
@@ -3716,7 +3740,7 @@
     function currentSequence(){
       const s = Store.getState();
       return Domain.makeSequence({
-        name: s.seqName, tempo: s.bpm, preroll: s.preroll,
+        name: s.seqName, tempo: s.bpm, preroll: s.preroll, countIn:s.countIn,
         video: VideoGateway.url() || null, groups: s.groups, sections:s.sections
       });
     }
@@ -4162,12 +4186,13 @@
     let armKind = null, pendingKind = null, waitTimer = null;   // 準備中（頭出し／再生待ち）
     let recording = false;                    // 全体レック（各 rep の頭で repCues を記録）
     let resumeActiveId = null;                // 再生前にアクティブだったグループ
+    let countSession=null, countCancel=null, songCountCompleted=false;
     let firstBeatTime = 0;                    // 最初の1打が鳴る時刻（空白があるとき）
     let cur = {gid:null, bar:-1, rep:0};
     let shown = "";
     let cancelTimer = null;
     let view = {
-      render(){}, syncIdle(){}, updateTransport(){}, status(){}, videoMsg(){},
+      render(){}, syncIdle(){}, updateTransport(){}, status(){}, videoMsg(){}, countProgress(){},
       setRunning(){}, startWaiting(){}, clearWaiting(){}, isWaiting(){ return false; },
       endWaiting(){}, prerollTick(){}, clearBeats(){}, paintBeats(){}, showPulse(){}, showTempo(){},
       highlight(){}, setBeatDot(){}, beat(){}, readPreroll(){ return 0; }, stampCueView(){}, padUpdate(){}, padReset(){}
@@ -4293,7 +4318,7 @@
       // 空白のぶん最初の予約を後ろへずらす。先読みスケジューラなので、
       // この間はクリックが1つも予約されず、時刻はサンプル精度で保たれる
       // 空白は「全体再生」かつ「動画の頭出しをしていないとき」だけ入れる（パッド/動画同期は skipWait）
-      const wait = (mode === "all" && !o.skipWait) ? view.readPreroll() / (VideoGateway.armed() ? SpeedService.rate() : 1) : 0;
+      const wait = (mode === "all" && !o.skipWait && !songCountCompleted) ? view.readPreroll() / (VideoGateway.armed() ? SpeedService.rate() : 1) : 0;
       const adjust = o.adjust || 0;
       const lead = o.lead || 0;               // 即時再生（動画なし全体再生）の準備ディレイ。約1秒後から鳴らす
       // 助走カウントイン（動画同期時のみ）：前グループ末尾の1〜2小節を downbeat の手前に実際の拍子で
@@ -4340,6 +4365,7 @@
       view.clearBeats();
     }
     function stop(completed, fromVideo){
+      cancelSongCount();
       SoundGateway.cancelPending();
       loopGroup = false; loopCue = null; PlaybackScheduler.setLoop(false);
       running = false;
@@ -4365,10 +4391,49 @@
       view.updateTransport();
       view.padUpdate();
     }
+    function cancelSongCount(){
+      if(countCancel){countCancel();countCancel=null;}
+      countSession=null;songCountCompleted=false;view.countProgress(null);
+    }
+    function startSongCount(spec,opts){
+      SoundGateway.ensure();VideoGateway.pause();
+      const meter=Domain.makeRhythm(spec.beats,4), rate=SpeedService.rate();
+      countSession={meter,total:spec.beats,scheduled:0,queue:[],next:ClockGateway.now()+0.02+view.readPreroll()/rate,bpm:spec.bpm,rate};
+      armKind="all";view.render();view.updateTransport();view.status("カウント待機中");view.countProgress(0,spec.beats);view.padUpdate();
+      const pump=()=>{
+        const c=countSession;if(!c)return;
+        const now=ClockGateway.now(), rate=SpeedService.rate();
+        if(rate!==c.rate){
+          const ratio=c.rate/rate;SoundGateway.retimePending(now,ratio);
+          c.next=now+Math.max(0,c.next-now)*ratio;
+          c.queue.forEach(e=>{if(e.time>now)e.time=now+(e.time-now)*ratio;});c.rate=rate;
+        }
+        const span=Domain.rhythmSeconds(c.meter.den,c.bpm)/rate;
+        while(c.scheduled<c.total && c.next<now+(ClockGateway.hidden() ? 1.2 : PlaybackScheduler.AHEAD)){
+          const beat=c.scheduled%c.meter.num;
+          SoundGateway.click(beat===0 ? "accent" : "beat",c.next,span);
+          c.queue.push({time:c.next,beat,index:c.scheduled+1});c.next+=span;c.scheduled++;
+        }
+        while(c.queue.length && c.queue[0].time<=now-LatencyService.seconds()){
+          const e=c.queue.shift();view.paintBeats(c.meter);view.showPulse(c.meter,c.bpm*rate);view.setBeatDot(e.beat);
+          view.status("カウント "+e.index+" / "+c.total);view.countProgress(e.index,c.total);
+        }
+        if(c.scheduled===c.total && now>=c.next){
+          if(countCancel){countCancel();countCancel=null;}
+          countSession=null;armKind=null;songCountCompleted=true;view.countProgress(null);
+          start("all",Object.assign({},opts,{counted:true}));
+        }
+      };
+      countCancel=ClockGateway.every(PlaybackScheduler.LOOKAHEAD,pump);pump();
+    }
     /* --- 再生の入口：動画があれば、動画が実際に鳴り出してから刻み始める --- */
     function start(kind, opts){
       if(kind !== "all" && !soloTarget()) return;
       if(kind === "all" && !PlaybackScheduler.plan().length) return;
+      if(kind==="all" && !(opts && opts.counted) && Domain.normCount(Store.getState().countIn)){
+        if(countSession)return;
+        startSongCount(Domain.normCount(Store.getState().countIn),opts);return;
+      }
       loopGroup = isSoloMode(kind) && !!(opts && opts.loop);
       loopCue = loopGroup ? (opts.loopCue != null ? opts.loopCue : cueOf(kind)) : null;
       if(loopGroup && loopCue == null && VideoGateway.armed()) loopCue = VideoGateway.time() || 0;
@@ -4406,9 +4471,10 @@
         }, 4000);
         return;
       }
-      beginPlayback(kind, kind === "all" ? {lead: IMMEDIATE_LEAD} : null);   // 動画なしの即時全体再生は約1秒後から
+      beginPlayback(kind, kind === "all" ? {lead: songCountCompleted ? 0 : IMMEDIATE_LEAD} : null);   // 動画なしの即時全体再生は約1秒後から
     }
     function armCancel(){
+      cancelSongCount();SoundGateway.cancelPending();view.clearBeats();
       armKind = null; VideoSync.cancel(); pendingKind = null;
       recording = false; soloTail = false; loopGroup = false; loopCue = null; PlaybackScheduler.setLoop(false);
       clearTimeout(waitTimer);
@@ -5206,6 +5272,7 @@
         const input = card && card.querySelector('[data-group-field="' + focusedField + '"]');
         if(input && !input.disabled) input.focus({preventScroll:true});
       }
+      CountView.render();
       summary();
       TransportView.update();
       updateHistory();
@@ -5261,6 +5328,27 @@
     }
 
     return { startDrag, render, summary, applyTitle, updateHistory, afterRestore, syncBpm, bind };
+  })();
+
+  const CountView = (() => {
+    function render(meta){
+      const c=Store.getState().countIn || {beats:0,bpm:(!meta || !meta.song) && $("countBpm").value || 120};
+      ["beats","bpm"].forEach(key=>{
+        const el=$("count"+key[0].toUpperCase()+key.slice(1));el.value=c[key];
+        el.disabled=Transport.running() || !!Transport.armKind();
+      });
+    }
+    function progress(beat,total){
+      const el=$("countProgress");el.hidden=beat==null;
+      el.textContent=beat==null ? "" : beat===0 ? "カウント待機中" : "カウント "+beat+" / "+total;
+    }
+    function bind(){
+      ["countBeats","countBpm"].forEach(id=>$(id).addEventListener("change",()=>{
+        SequenceService.setCountIn({beats:$("countBeats").value,bpm:$("countBpm").value});
+      }));
+      Store.subscribe(render);render();
+    }
+    return {bind,render,progress};
   })();
 
   const SongView = (() => {
@@ -5742,7 +5830,7 @@
       el.playGlyph.innerHTML = playing
         ? '<span class="fs-bars2"><span></span><span></span></span>'
         : '<span class="fs-tri"></span>';
-      el.playSub.textContent = hasVideo ? (paused ? "再開" : (running ? "一時停止" : "再生"))
+      el.playSub.textContent = Transport.armKind() ? "停止" : hasVideo ? (paused ? "再開" : (running ? "一時停止" : "再生"))
                                         : (running ? "停止" : "再生");
       const canSeek = hasVideo && VideoPadService.active();
       el.seekL.classList.toggle("disabled", !canSeek);
@@ -5809,6 +5897,7 @@
       VideoPadService.seekBy(STEP * dir);
     }
     function center(){
+      if(Transport.armKind()){Transport.armCancel();sync();return;}
       SoundGateway.ensure();
       if(Transport.running() && !VideoGateway.ready()){
         const id = Transport.cur().gid;
@@ -5929,7 +6018,13 @@
       el.timeline.addEventListener("pointerup", ()=>{ tlTap = null; });
       el.timeline.addEventListener("pointercancel", ()=>{ tlTap = null; tlBrowseUntil = performance.now() + 3500; });
     }
-    return { bind, open, close, updateEntry, updatePlay, paintBeats, showPulse, showTempo, setBeatDot, clearBeats, sync, isOpen:()=>opened };
+    function showCount(beat,total){
+      if(!opened)return;
+      if(beat==null){sync();return;}
+      el.rep.textContent=beat===0 ? "カウント待機中" : "カウント "+beat+" / "+total;
+      el.timeline.querySelectorAll(".cur").forEach(n=>n.classList.remove("cur"));
+    }
+    return { showCount, bind, open, close, updateEntry, updatePlay, paintBeats, showPulse, showTempo, setBeatDot, clearBeats, sync, isOpen:()=>opened };
   })();
 
   /* ---------- IoView（保存／読込のメッセージ表示とバインド） ---------- */
@@ -7142,6 +7237,7 @@
     syncIdle: () => { TransportView.syncIdle(); FullscreenView.sync(); },
     updateTransport: () => { TransportView.update(); FullscreenView.updatePlay(); DrumView.sync(); },
     status: TransportView.status,
+    countProgress: (beat,total)=>{CountView.progress(beat,total);FullscreenView.showCount(beat,total);},
     videoMsg: VideoView.ytSay,
     setRunning: on => { TransportView.setRunning(on); FullscreenView.updatePlay(); DrumView.sync(); },
     startWaiting: TransportView.startWaiting,
@@ -7204,6 +7300,7 @@
   LatencyView.bind();
   SequenceView.bind();
   SongView.bind();
+  CountView.bind();
   TransportView.bind();
   PlaybarView.bind();
   FullscreenView.bind();
