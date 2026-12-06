@@ -44,11 +44,11 @@ test('unsaved edits in another song survive saving the selected song and reloadi
 
 test('song switching stops playback and restores the song editing history',async({app,page})=>{
   await page.getByRole('button',{name:'＋ リズムグループ',exact:true}).click();
-  await expect(page.locator('#groups > .group')).toHaveCount(2);
+  await expect(page.locator('#groups .group')).toHaveCount(2);
   await page.getByRole('button',{name:'＋ 曲を追加',exact:true}).click();
   await page.getByLabel('編集する曲',{exact:true}).selectOption('0');
   await app.click('undoBtn');
-  await expect(page.locator('#groups > .group')).toHaveCount(1);
+  await expect(page.locator('#groups .group')).toHaveCount(1);
   await app.click('pbPlay');
   await expect(page.locator('body')).toHaveClass(/running/);
   await page.getByLabel('編集する曲',{exact:true}).selectOption('1');
@@ -107,7 +107,7 @@ test('deleting the last song resets to the add-song defaults and undo replaces t
   await expect(page.getByLabel('曲名',{exact:true})).toHaveValue('曲1');
   await expect(page.getByLabel('直接入力',{exact:true})).toHaveValue('120');
   await expect(page.getByLabel('区間名',{exact:true})).toHaveCount(1);
-  await expect(page.locator('#groups > .group')).toHaveCount(1);
+  await expect(page.locator('#groups .group')).toHaveCount(1);
   const reset=await app.exportDoc();
   expect(reset.groups[0].repeat).toBe(8);
   expect(reset.groups[0].pattern).toEqual(['4/4']);

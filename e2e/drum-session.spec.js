@@ -1,7 +1,7 @@
 /* 画面をまたぐ流れ：編集対象の保持と寄せ直し、拍子の変更への追随、グループのカードの表示、端末ごとの設定 */
 const { test, expect, groupOf } = require("./support/app");
 
-const card = (page, i) => page.locator("#groups > .group").nth(i);
+const card = (page, i) => page.locator("#groups .group").nth(i);
 async function expandCard(page, i){
   const c = card(page, i);
   if(!/\bselected\b/.test(await c.getAttribute("class"))) await c.locator(".g-sub").click();
@@ -30,7 +30,7 @@ test.describe("編集対象", () => {
     await app.closeDrums();
     const c = await expandCard(page, 2);
     await c.locator('button[aria-label="このリズムグループを削除"]').click();
-    await expect(page.locator("#groups > .group")).toHaveCount(2);
+    await expect(page.locator("#groups .group")).toHaveCount(2);
     await app.openDrums();
     await expect(page.locator("#drGroups .dr-chip[data-gid]")).toHaveCount(2);
     expect(await app.currentGroupName()).not.toBe("イントロ・リズム1");

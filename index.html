@@ -205,6 +205,9 @@
   .handle{width:24px;height:30px;flex:none;border:1px solid var(--rule);background:var(--panel);color:var(--dim);font-size:11px;line-height:1;display:grid;place-items:center;cursor:grab;touch-action:none}
   .handle:active{cursor:grabbing}
   .handle:disabled{opacity:.3;cursor:default}
+  .section-region{display:flex;flex-direction:column;gap:6px;padding:0 6px 8px;border:1px solid var(--rule);margin-top:10px;cursor:pointer}
+  .section-region.selected{border-color:var(--signal);background:#F4EFE3}
+  .section-region .section-header{margin-top:0}
   .section-header.selected{background:#EFE8D7;border-top-color:var(--signal)}
   .section-start{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 18px;font-size:12px}
   .section-start button{padding:4px 8px}
@@ -5201,7 +5204,7 @@
 
     function updateSectionSelection(){
       const s=state(), section=s.sections.find(x=>x.id===s.selectedSectionId);
-      groupsEl.querySelectorAll(".section-header").forEach(el=>{
+      groupsEl.querySelectorAll(".section-header, .section-region").forEach(el=>{
         const selected=el.dataset.sectionId===s.selectedSectionId;el.classList.toggle("selected",selected);el.setAttribute("aria-current",String(selected));
       });
       $("sectionStartLabel").textContent="再生開始："+(section ? section.name : "曲の先頭");
@@ -5238,10 +5241,15 @@
       VideoView.updateLock();
 
       st.sections.forEach((section,si)=>{
+        const region=document.createElement("section");region.className="section-region";region.dataset.sectionId=section.id;
+        region.setAttribute("aria-label",section.name);
+        region.addEventListener("click",e=>{
+          if(e.target.closest("input,select,textarea,button,a,label,[contenteditable]"))return;
+          SequenceService.selectSection(section.id);
+        },true);
         const header=document.createElement("div"); header.className="section-header";
         header.dataset.sectionId=section.id;header.tabIndex=0;
         header.setAttribute("aria-label",section.name+"から全体再生を開始");
-        header.addEventListener("click",e=>{if(!e.target.closest("button"))SequenceService.selectSection(section.id);});
         header.addEventListener("keydown",e=>{
           if((e.key==="Enter" || e.key===" ") && e.target===header){e.preventDefault();SequenceService.selectSection(section.id);}
         });
@@ -5262,8 +5270,9 @@
         action("↑",()=>SequenceService.moveSection(section.id,-1),running || si===0);
         action("↓",()=>SequenceService.moveSection(section.id,1),running || si===st.sections.length-1);
         action("区間を削除",()=>SequenceService.removeSection(section.id),running || st.sections.length===1);
-        header.append(name,actions);groupsEl.appendChild(header);
-        members.forEach(g=>groupsEl.appendChild(GroupView.card(g,st.groups.indexOf(g))));
+        header.append(name,actions);region.appendChild(header);
+        members.forEach(g=>region.appendChild(GroupView.card(g,st.groups.indexOf(g))));
+        groupsEl.appendChild(region);
       });
 
       if(focusHandleId){
@@ -5271,7 +5280,7 @@
         if(el) el.focus();
         focusHandleId = null;
       }else if(focusedField){
-        const card = [...groupsEl.children].find(el => el.dataset.id === focusedGroupId);
+        const card = [...groupsEl.querySelectorAll(".group")].find(el => el.dataset.id === focusedGroupId);
         const input = card && card.querySelector('[data-group-field="' + focusedField + '"]');
         if(input && !input.disabled) input.focus({preventScroll:true});
       }
@@ -5286,7 +5295,7 @@
     // 基準テンポ変更時、追従中（own でない）ブロックの折りたたみBPM表示だけ軽く更新（全再描画は避ける）
     function syncBpm(){
       const st = state();
-      [...groupsEl.children].forEach(card=>{
+      [...groupsEl.querySelectorAll(".group")].forEach(card=>{
         const input = card.querySelector('[data-group-field="bpm"]');
         if(input){
           input.placeholder = Fmt.bpm(st.bpm);
@@ -5562,7 +5571,7 @@
     function highlight(){
       const running = Transport.running(), cur = Transport.cur();
       $("countPulse").closest(".song-count").classList.toggle("playing",running && cur.gid==="__song_count__");
-      [...groupsEl.children].forEach(card=>{
+      [...groupsEl.querySelectorAll(".group")].forEach(card=>{
         const g = findGroup(card.dataset.id);
         const on = running && cur.gid === card.dataset.id;
         card.classList.toggle("playing", on);
