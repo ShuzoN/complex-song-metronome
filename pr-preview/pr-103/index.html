@@ -2826,6 +2826,15 @@
           if(s.activeId === id) s.activeId = null;
         }, {render:true, idle:true});
       },
+      moveGroupToSection(id,sectionId){
+        const s=Store.getState(), g=s.groups.find(x=>x.id===id);
+        if(!g || g.sectionId===sectionId || !s.sections.some(x=>x.id===sectionId) || Transport.running())return;
+        HistoryService.commit();
+        Store.apply(()=>{
+          s.groups=s.groups.filter(x=>x.id!==id);g.sectionId=sectionId;s.groups.push(g);
+          Object.assign(s,Domain.arrangeSections(s.groups,s.sections));s.activeId=id;
+        },{render:true,idle:true});
+      },
       moveGroup(from, to){
         const s = Store.getState();
         if(to < 0 || to >= s.groups.length || from === to) return;
@@ -4834,9 +4843,14 @@
       }
 
       if(expanded){
-        const name = document.createElement("span"); name.className="g-name";
-        name.textContent = "リズム" + (state().groups.filter(x=>x.sectionId===g.sectionId).indexOf(g)+1);
-        head.appendChild(name);
+        const move = document.createElement("select");
+        move.setAttribute("aria-label","別の区間へ移動"); move.disabled=running;
+        const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="区間へ移動…";move.appendChild(placeholder);
+        st.sections.filter(x=>x.id!==g.sectionId).forEach(section=>{
+          const option=document.createElement("option");option.value=section.id;option.textContent=section.name;move.appendChild(option);
+        });
+        move.addEventListener("change",()=>SequenceService.moveGroupToSection(g.id,move.value));
+        head.appendChild(move);
 
         /* グループ個別 BPM（名前とコピー/削除の間にインライン配置）。空欄＝基準テンポに追従、
            値を入れるとその区間だけ固定。プレースホルダに基準値を出して「空欄で何に追従するか」を示す */
@@ -4885,11 +4899,6 @@
         acts.appendChild(del);
         head.appendChild(acts);
       }else{
-        const title = document.createElement("span");
-        title.className = "g-title";
-        title.textContent = "リズム" + (state().groups.filter(x=>x.sectionId===g.sectionId).indexOf(g)+1);
-        head.appendChild(title);
-
         // このブロックの実効BPM（g.bpm があればそれ、無ければ基準テンポに追従）をタイトルと同じ行に右寄せ表示。
         // ヘッダーの flex 行に入れることで、タイトルと横（右寄せ）だけでなく縦（中央）も揃う
         const own = g.bpm != null;
@@ -5537,19 +5546,18 @@
       return {running:false, g, bar:0, rep:0};
     }
     function buildTimeline(){
-      const groups = state().groups;
-      const key = groups.map(g=>g.id+":"+(g.section || "")+":"+g.name+":"+g.reps+":"+g.pattern.rhythms.length).join("|");
-      if(key === lastTLKey) return;
-      lastTLKey = key;
-      el.timeline.innerHTML = "";
-      groups.forEach(g=>{
-        const seg=document.createElement("div");
-        seg.className="fs-seg"; seg.dataset.id=g.id;
-        seg.style.flexGrow = Math.max(1, g.pattern.rhythms.length * g.reps);
-        const fill=document.createElement("div"); fill.className="fs-fill";
-        const lbl=document.createElement("div"); lbl.className="fs-lbl"; lbl.textContent=(g.section ? g.section + " / " : "") + g.name;
-        seg.appendChild(fill); seg.appendChild(lbl);
-        el.timeline.appendChild(seg);
+      const st=state();
+      const key=JSON.stringify([st.sections,st.groups.map(g=>[g.id,g.sectionId,g.reps,g.pattern.rhythms.length])]);
+      if(key===lastTLKey)return;
+      lastTLKey=key;el.timeline.innerHTML="";
+      st.sections.forEach(section=>{
+        const members=st.groups.filter(g=>g.sectionId===section.id);
+        const seg=document.createElement("div");seg.className="fs-seg";seg.dataset.sectionId=section.id;
+        if(members.length)seg.dataset.id=members[0].id;
+        seg.style.flexGrow=Math.max(1,Domain.summaryCounts(members).bars);
+        const fill=document.createElement("div");fill.className="fs-fill";
+        const label=document.createElement("div");label.className="fs-lbl";label.textContent=section.name;
+        seg.append(fill,label);el.timeline.appendChild(seg);
       });
     }
     // 帯の構造キー：グループの並び・名前・拍子。これが変わった時だけ帯を作り直す
@@ -5564,28 +5572,25 @@
       if(key === lastStripKey) return;
       lastStripKey = key;
       el.track.innerHTML = "";
-      state().groups.forEach((g,gi)=>{
-        const region = document.createElement("div");
-        region.className = "fs-group-region"; region.dataset.gid = g.id;
-        region.setAttribute("role", "button"); region.tabIndex = 0;
-        region.setAttribute("aria-label", g.name + "の先頭へ移動");
-        el.track.appendChild(region);
-        if(gi > 0){
-          const sep=document.createElement("div");
-          sep.className="fs-gsep";
-          const nm=document.createElement("span");
-          nm.className="fs-gsep-name"; nm.textContent=(g.section ? g.section + " / " : "") + g.name;
-          sep.appendChild(nm);
-          region.appendChild(sep);
-        }
-        g.pattern.rhythms.forEach((r,i)=>{
-          const t=document.createElement("div");
-          t.className="fs-fbar"; t.dataset.gid=g.id; t.dataset.bi=i;
+      state().sections.forEach(section=>{
+        const members=state().groups.filter(g=>g.sectionId===section.id);
+        if(!members.length)return;
+        const region=document.createElement("div");region.className="fs-group-region";
+        region.dataset.gid=members[0].id;region.dataset.sectionId=section.id;
+        region.setAttribute("role","button");region.tabIndex=0;
+        region.setAttribute("aria-label",section.name+"の先頭へ移動");
+        const sep=document.createElement("div");sep.className="fs-gsep";
+        const label=document.createElement("span");label.className="fs-gsep-name";label.textContent=section.name;
+        sep.appendChild(label);region.appendChild(sep);
+        members.forEach(g=>g.pattern.rhythms.forEach((r,i)=>{
+          const t=document.createElement("div");t.className="fs-fbar";t.dataset.gid=g.id;t.dataset.bi=i;
           t.innerHTML='<div class="fs-fr"><span class="fs-num">'+r.num+'</span><span class="fs-line"></span><span class="fs-den">'+r.den+'</span></div>';
           region.appendChild(t);
-        });
+        }));
+        el.track.appendChild(region);
       });
     }
+
     // 連結した帯の中から、あるグループの指定小節タイルを探す（区切りは飛ばす）
     function findTile(gid, bar){
       return [...el.track.querySelectorAll(".fs-fbar")].find(t=>
@@ -5683,17 +5688,17 @@
       });
       centerCurrent(false, inst);
       // タイムライン：現在セクション＝赤＋進捗フィル／済み＝薄く
+      const sectionIndex=state().sections.findIndex(x=>x.id===ctx.g.sectionId);
       [...el.timeline.children].forEach((seg,i)=>{
-        seg.classList.toggle("cur", i===gi);
-        seg.classList.toggle("done", i<gi);
-        const fill = seg.querySelector(".fs-fill");
-        if(i<gi) fill.style.width="100%";
-        else if(i>gi) fill.style.width="0%";
-        else{
-          const barsLen = ctx.g.pattern.rhythms.length || 1, total = barsLen * ctx.g.reps;
-          const done = (ctx.running ? ctx.rep : 0) * barsLen + bar;
-          fill.style.width = Math.round((done/total)*100) + "%";
+        seg.classList.toggle("cur",i===sectionIndex);seg.classList.toggle("done",i<sectionIndex);
+        const members=groups.filter(g=>g.sectionId===seg.dataset.sectionId);
+        const total=Domain.summaryCounts(members).bars || 1;
+        let done=0;
+        for(const g of members){
+          if(g.id===ctx.g.id){done+=(ctx.running ? ctx.rep : 0)*g.pattern.rhythms.length+bar;break;}
+          done+=g.reps*g.pattern.rhythms.length;
         }
+        seg.querySelector(".fs-fill").style.width=(i<sectionIndex ? 100 : i>sectionIndex ? 0 : Math.round(done/total*100))+"%";
       });
       scrollTimeline(false, inst);   // 現在セクションが ✕ より左に見えるよう追従スクロール
       // 周回カウンタ
