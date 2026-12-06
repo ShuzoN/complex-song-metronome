@@ -543,6 +543,7 @@
   @media (orientation:portrait){ .fs-overlay .fs-rotate{display:flex} }
   @media (prefers-reduced-motion:reduce){.fs-beat,.fs-ctl,.fs-fbar,.fs-track,.fs-flash,.fs-fill{transition:none}}
   /* ミュートでも拍の進行は表示する。破線と斜線で発音する拍と区別する。 */
+  [data-standard-click][aria-pressed="true"]{color:var(--signal);border-color:var(--signal);background:var(--panel)}
   .pdot.muted,.beat.muted,.fs-beat.muted{border-style:dashed;box-shadow:none;text-decoration:line-through;opacity:.5}
 
   /* ===== ドラム入力（別モード）。リズムグループの拍子・くり返し・BPM に乗せてドラムの打点を置く全画面ビュー。
@@ -767,6 +768,7 @@
     <div class="wordmark">Metronome</div>
     <button class="lat-open" type="button" data-lat-open aria-haspopup="dialog">earphone delay <span class="lat-open-val" data-lat-val>±0ms</span></button>
     <button class="lat-open" type="button" id="speedOpen" data-speed-open aria-haspopup="dialog">speed <span class="lat-open-val" id="speedOpenVal" data-speed-val>100%</span></button>
+    <button class="lat-open" type="button" data-standard-click aria-pressed="false" title="オンの間は各拍子の1拍目を強調音、残りを通常音で再生します。元の拍設定は保持されます。">標準クリック <span data-standard-click-val>OFF</span></button>
     <span id="statusText" hidden>停止中</span>
   </div>
 
@@ -946,6 +948,7 @@
   <div class="fs-settings">
   <button class="fs-lat-open" type="button" data-lat-open aria-haspopup="dialog">earphone delay <span class="lat-open-val" data-lat-val>±0ms</span></button>
     <button class="fs-lat-open" type="button" data-speed-open aria-haspopup="dialog">speed <span class="lat-open-val" data-speed-val>100%</span></button>
+    <button class="fs-lat-open" type="button" data-standard-click aria-pressed="false" title="オンの間は各拍子の1拍目を強調音、残りを通常音で再生します。元の拍設定は保持されます。">標準クリック <span data-standard-click-val>OFF</span></button>
   </div>
 
   <div class="fs-flash" id="fsFlash" aria-hidden="true"></div>
@@ -2766,6 +2769,16 @@
        Transport      … 再生ステートマシン（all/solo/lead・preroll・全REC・動画同期の統括）
      ======================================================================== */
 
+  // 練習用の一時的な上書き。編集・保存された拍設定には触れない。
+  const BeatClickService = (() => {
+    let enabled = false;
+    function level(r, beat, sub){
+      if(!enabled) return Domain.clickLevel(r, beat, sub);
+      return sub !== 0 ? "sub" : beat === 0 ? "accent" : "beat";
+    }
+    return {level, enabled:()=>enabled, setEnabled:value=>{enabled=!!value;}};
+  })();
+
   /* 練習用の速度。曲のBPM／保存データとは独立し、動画同期では実際の動画速度を使う。 */
   const SpeedService = (() => {
     let percent = 100;
@@ -3374,7 +3387,7 @@
         const loc = DrumDomain.locate(rs, b), r = rs[loc.bar] || rs[rs.length - 1];
         const len = Domain.rhythmSeconds(r.den, bpm), tp = Domain.tupletOf(r), at = q => rangeNext + (q - rangePos) * len;
         const inside = q => q >= rangePos - 1e-9 && q < end - 1e-9;
-        for(let k = 0; k < tp; k++){ const q = b + k / tp; if(inside(q)) SoundGateway.click(Domain.clickLevel(r, loc.beat, k), at(q), len / tp); }
+        for(let k = 0; k < tp; k++){ const q = b + k / tp; if(inside(q)) SoundGateway.click(BeatClickService.level(r, loc.beat, k), at(q), len / tp); }
         for(const h of (slots[b] || [])){ const q = b + h.f; if(inside(q)){ SoundGateway.drum(h.inst, at(q)); if(flash) flash(h.inst, at(q)); } }
         rangeMarks.push({time: rangeNext, p: rangePos, len, end});
         if(rangeMarks.length > 32) rangeMarks.shift();
@@ -4041,7 +4054,7 @@
         const bpm = eventBpm(e);
         const tp = Domain.tupletOf(e.meter);
         const span = Domain.rhythmSeconds(e.meter.den, bpm) / tp;
-        SoundGateway.click(Domain.clickLevel(e.meter, e.beat, e.sub), nextTime, span);
+        SoundGateway.click(BeatClickService.level(e.meter, e.beat, e.sub), nextTime, span);
         if(beatHook && e.sub === 0) beatHook.beat(e, nextTime, span * tp);
         // pulse=小節先頭からの通し発音番号（拍ドットの点灯位置）。bpm は拍表示のライブ更新用で、
         // ramp のときだけ実際に表示する（一定テンポでは従来どおり出さない）
@@ -4404,7 +4417,7 @@
         const tp = Domain.tupletOf(bar);
         const span = Domain.rhythmSeconds(bar.den, ciBpm) / tp;   // 連符なら拍を分割して鳴らす
         for(let k = 0; k < Domain.pulses(bar); k++){
-          if(ct > t0) SoundGateway.click(Domain.clickLevel(bar, Domain.beatOfPulse(bar, k), Domain.subOfPulse(bar, k)), ct, span);
+          if(ct > t0) SoundGateway.click(BeatClickService.level(bar, Domain.beatOfPulse(bar, k), Domain.subOfPulse(bar, k)), ct, span);
           ct += span;
         }
       }
@@ -7380,6 +7393,13 @@
   SessionState.seal();                               // 以後、編集セッションの状態は増やせない
   TempoView.bind();
   SpeedView.bind();
+  document.querySelectorAll("[data-standard-click]").forEach(button=>button.addEventListener("click",()=>{
+    BeatClickService.setEnabled(!BeatClickService.enabled());
+    document.querySelectorAll("[data-standard-click]").forEach(b=>{
+      b.setAttribute("aria-pressed",String(BeatClickService.enabled()));
+      b.querySelector("[data-standard-click-val]").textContent=BeatClickService.enabled() ? "ON" : "OFF";
+    });
+  }));
   VolumeView.bind();
   LatencyView.bind();
   SequenceView.bind();
