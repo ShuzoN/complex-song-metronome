@@ -1028,3 +1028,24 @@ test('a recorded song cue keeps its alignment when count beats precede it',()=>{
   assert.equal(run('PlaybackService.at(4).vt'),12);
   assert.equal(run('JSON.stringify(seeks)'),'[10]');
 });
+
+test('whole playback starts at the selected section and includes later groups',()=>{
+  const run=playbackHarness();
+  run(`group.sectionId='a';
+    const next=Domain.makeGroup({sectionId:'b',reps:1,rhythms:[{num:2,den:4}]}),tail=Domain.makeGroup({sectionId:'c',reps:1});
+    state.groups=[group,next,tail];state.selectedSectionId='b';state.countIn={beats:4,bpm:80};
+    Transport.start('all');PlaybackScheduler.pump(5);`);
+  assert.equal(run('Transport.mode()'),'all');
+  assert.equal(run('PlaybackScheduler.queue[0].gid===next.id'),true);
+  assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===tail.id)'),true);
+  assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===group.id || e.gid==="__song_count__")'),false);
+});
+
+test('whole playback uses the selected section video cue',()=>{
+  const run=playbackHarness(true);
+  run(`group.sectionId='a';const next=Domain.makeGroup({sectionId:'b',cue:25,reps:1});
+    state.groups=[group,next];state.selectedSectionId='b';Transport.start('all');`);
+  assert.equal(run('JSON.stringify(seeks)'),'[25]');
+  run("Transport.clearArm();Transport.beginPlayback('all');PlaybackScheduler.pump(1);");
+  assert.equal(run('PlaybackScheduler.queue[0].gid===next.id'),true);
+});
