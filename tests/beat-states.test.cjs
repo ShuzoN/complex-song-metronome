@@ -8,7 +8,7 @@ function load(names = ['Domain', 'Yaml', 'SequenceMapper', 'PatternService', 'So
   const context = vm.createContext({});
   // Domain.makeGroup がドラムの打点を正規化するため、DrumDomain は常に先に読む
   if (!names.includes('DrumDomain')) names = ['DrumDomain', ...names];
-  for (const name of [...new Set(["SettingsStorage", ...names])]) {
+  for (const name of [...new Set(["SettingsStorage", "BeatClickService", ...names])]) {
     const start = html.indexOf(`  const ${name} = (() => {`);
     assert.ok(start >= 0, `${name} exists`);
     const end = html.indexOf('\n  })();', start) + '\n  })();'.length;
@@ -1060,4 +1060,20 @@ test('restarting whole playback clears section selection and returns to the coun
   assert.equal(run('state.selectedSectionId'),null);
   assert.equal(run('PlaybackScheduler.queue[0].gid'),'__song_count__');
   assert.equal(run('Transport.mode()'),'all');
+});
+
+
+test('standard clicks override accents and mutes across meters without changing saved rhythms', () => {
+  const run=playbackHarness();
+  run(`const g=state.groups[0];
+    g.pattern.rhythms=[Domain.makeRhythm(3,4,[1],3,[0,2],[[2],[1],[]]),Domain.makeRhythm(2,4,[],1,[0,1])];
+    const original=JSON.stringify(g.pattern);
+    BeatClickService.setEnabled(true);
+    Transport.start('solo');PlaybackScheduler.pump(10);`);
+  assert.equal(run('JSON.stringify(clicks.slice(0,11).map(e=>e.level))'),
+    '["accent","sub","sub","beat","sub","sub","beat","sub","sub","accent","beat"]');
+  assert.equal(run('JSON.stringify(state.groups[0].pattern)===original'),true);
+  run('BeatClickService.setEnabled(false)');
+  assert.equal(run('BeatClickService.level(state.groups[0].pattern.rhythms[0],0,0)'), 'mute');
+  assert.equal(run('BeatClickService.level(state.groups[0].pattern.rhythms[0],1,1)'), 'accent');
 });
