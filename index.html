@@ -5701,8 +5701,15 @@
         seg.querySelector(".fs-fill").style.width=(i<sectionIndex ? 100 : i>sectionIndex ? 0 : Math.round(done/total*100))+"%";
       });
       scrollTimeline(false, inst);   // 現在セクションが ✕ より左に見えるよう追従スクロール
-      // 周回カウンタ
-      el.rep.innerHTML = '<span>'+(ctx.running ? ctx.rep+1 : 1)+'</span><span class="of"> / '+ctx.g.reps+'</span><span class="u">周</span>';
+      // 区間内の小節進捗を表示し、リズムグループの周回は表示しない。
+      const sectionMembers=groups.filter(g=>g.sectionId===ctx.g.sectionId);
+      const totalBars=Domain.summaryCounts(sectionMembers).bars;
+      let currentBar=1;
+      for(const g of sectionMembers){
+        if(g.id===ctx.g.id){currentBar+=(ctx.running ? ctx.rep : 0)*g.pattern.rhythms.length+bar;break;}
+        currentBar+=g.reps*g.pattern.rhythms.length;
+      }
+      el.rep.textContent=currentBar+" / "+totalBars+" 小節";
       // 停止中プレビューは pulse も自前で描く（再生中は Transport の描画フックが担当）
       if(!ctx.running){
         const b = ctx.g.pattern.rhythms[bar] || ctx.g.pattern.rhythms[0];
@@ -5789,10 +5796,13 @@
       el.tapL.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(-1); });   // 左半分タップ
       el.tapR.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(1); });    // 右半分タップ
       el.play.addEventListener("pointerdown", e=>{ e.preventDefault(); center(); });
-      // タイムラインのグループをタップして、そのグループから再生（委譲：再描画でセグメントが作り直されるため）
+      // 区間見出しは選択・移動のみ。再生は中央の再生ボタンで開始する。
       el.timeline.addEventListener("click", e=>{
         const seg = e.target.closest(".fs-seg");
-        if(seg && seg.dataset.id) playGroup(seg.dataset.id);
+        if(!seg || !seg.dataset.id) return;
+        if(Transport.running() || Transport.armKind() || VideoPadService.isPaused() || VideoPadService.isBusy()) Transport.stop(false);
+        userBrowseUntil=0;tlBrowseUntil=0;instantNext=true;
+        SequenceService.setActive(seg.dataset.id);sync();
       });
       // ダイアログ（earphone delay）が開いていれば Esc はそちらを閉じるだけにする
       document.addEventListener("keydown", e=>{ if(e.key === "Escape" && opened && !document.querySelector("dialog[open]")) close(); });

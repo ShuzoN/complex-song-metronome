@@ -51,3 +51,25 @@ test('rhythm cards have no names, move between sections, and practice headings s
   await expect(page.locator('#fsTimeline .fs-seg.cur .fs-lbl')).toHaveText('Aメロ');
   await app.click('fsClose');
 });
+
+test('practice section headings select without autoplay and progress counts section bars',async({app,page})=>{
+  await page.getByLabel('区間名',{exact:true}).fill('Aメロ');
+  await page.getByLabel('区間名',{exact:true}).press('Tab');
+  await page.getByRole('button',{name:'＋ リズムグループ',exact:true}).click();
+  await app.click('addGroupBtn');
+  await page.getByLabel('区間名',{exact:true}).nth(1).fill('Bメロ');
+  await page.getByLabel('区間名',{exact:true}).nth(1).press('Tab');
+  await app.click('fsBtn');
+  await page.locator('#fsTimeline .fs-seg').first().click();
+  await expect(page.locator('#fsPlaySub')).toHaveText('再生');
+  await expect(page.locator('#fsTimeline .fs-seg.cur .fs-lbl')).toHaveText('Aメロ');
+  await expect(page.locator('#fsRep')).toHaveText('1 / 16 小節');
+  await expect(page.locator('#fsTrack .fs-gsep-name')).toHaveText(['Aメロ','Bメロ']);
+  await app.click('fsPlay');
+  await expect(page.locator('#fsPlaySub')).toHaveText('停止');
+  await page.locator('#fsTimeline .fs-seg').nth(1).click();
+  await expect(page.locator('#fsPlaySub')).toHaveText('再生');
+  await expect(page.locator('#fsTimeline .fs-seg.cur .fs-lbl')).toHaveText('Bメロ');
+  await expect(page.locator('#fsRep')).toHaveText('1 / 8 小節');
+  await app.click('fsClose');
+});
