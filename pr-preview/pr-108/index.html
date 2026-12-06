@@ -3839,21 +3839,15 @@
       dirty = v;
       try{ onDirtyChange(v); }catch(_){}
     }
-    // 現在状態を評価して下書きを書く/消す（debounce 先の実体）
+    // 保存済みかどうかと独立に、曲一覧と選択中の曲をブラウザへ保持する。
     function persist(){
       const name = Store.getState().seqName;
       const cur = canonical();
       const nowDirty = SongService.dirty();
       if(activeName != null && activeName !== name) DraftGateway.remove(activeName);  // リネーム追従：旧キー掃除
-      if(nowDirty || SongService.list().length>1){
-        DraftGateway.write(name, cur);
-        DraftGateway.setActive(name);
-        activeName = name;
-      }else if(activeName != null){
-        DraftGateway.remove(activeName);
-        DraftGateway.setActive(null);
-        activeName = null;
-      }
+      DraftGateway.write(name, cur);
+      DraftGateway.setActive(name);
+      activeName = name;
       setDirty(nowDirty);
     }
     // Store 購読フック。名前やテンポはキーストロークごとに来るので debounce
@@ -3861,7 +3855,7 @@
       clearTimeout(timer);
       timer = setTimeout(persist, 300);
     }
-    // 保存/読込の成功時：今の状態を基準に据え直し、下書きを片付ける（＝クリーン）
+    // 保存/読込の成功時：保存状態を更新し、ブラウザ内の復元データも保持する。
     function markClean(){
       clearTimeout(timer);
       SongService.markSaved();
@@ -7393,7 +7387,10 @@
   const restoredDraft = DraftService.init({ onDirtyChange: () => SequenceView.applyTitle() });
   if(restoredDraft) IoView.say("前回の曲一覧と編集内容を復元しました", false);
   // 未保存のままページを離れようとしたら確認（PC は有効／モバイルはベストエフォート。保全は下書きが担保）
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")DraftService.persist();});
+  window.addEventListener("pagehide",()=>DraftService.persist());
   window.addEventListener("beforeunload", (e)=>{
+    DraftService.persist();
     if(!DraftService.isDirty()) return;
     e.preventDefault();
     e.returnValue = "";   // 仕様上これで確認ダイアログ（文言はブラウザ既定・カスタム不可）
