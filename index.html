@@ -3642,7 +3642,8 @@
     const copy=value=>JSON.parse(JSON.stringify(value));
     const serialized=song=>Yaml.stringify(SequenceMapper.toDto(song));
     function ensure(){if(!songs.length){songs=[SequenceIO.currentSequence()];saved=[serialized(songs[0])];}}
-    function capture(){ensure();songs[active]=copy(SequenceIO.currentSequence());histories[active]=HistoryService.exportHistory();}
+    function capture(){ensure();const replacement=songs[active]._replacementFor;songs[active]=copy(SequenceIO.currentSequence());if(replacement)songs[active]._replacementFor=replacement;histories[active]=HistoryService.exportHistory();}
+    const newSong=number=>Domain.makeSequence({name:"曲"+number,tempo:120,groups:[Domain.makeGroup({reps:8})]});
     function show(index){
       const song=copy(songs[index]); active=index;
       if(Transport.running() || Transport.armKind() || VideoPadService.isPaused())Transport.stop(false);
@@ -3662,20 +3663,24 @@
       },
       add(){
         capture();
-        songs.push(Domain.makeSequence({name:"曲"+(songs.length+1),tempo:120,groups:[Domain.makeGroup({reps:8})]}));
+        songs.push(newSong(songs.length+1));
         saved.push(null);histories.push(null);show(songs.length-1);
       },
       remove(){
-        ensure();if(songs.length<=1)return;
-        capture();
-        removed.push({index:active,song:songs[active],saved:saved[active],history:histories[active]});
+        ensure();capture();
+        const item={index:active,song:songs[active],saved:saved[active],history:histories[active],replacementToken:Domain.uid()};
+        removed.push(item);
         songs.splice(active,1);saved.splice(active,1);histories.splice(active,1);
+        if(!songs.length){const song=newSong(1);song._replacementFor=item.replacementToken;songs.push(song);saved.push(null);histories.push(null);}
         show(Math.min(active,songs.length-1));
       },
       canRestore:()=>removed.length>0,
       restore(){
         if(!removed.length)return;
-        capture();const item=removed.pop(), index=Math.min(item.index,songs.length);
+        capture();const item=removed.pop();
+        const replacement=songs.findIndex(song=>song._replacementFor===item.replacementToken);
+        if(replacement>=0){songs.splice(replacement,1);saved.splice(replacement,1);histories.splice(replacement,1);}
+        const index=Math.min(item.index,songs.length);
         songs.splice(index,0,item.song);saved.splice(index,0,item.saved);histories.splice(index,0,item.history);
         show(index);
       },
@@ -5269,7 +5274,6 @@
         select.dataset.key=key;
       }
       select.value=String(SongService.active());
-      $("songDelete").disabled=list.length<=1;
       $("songRestore").hidden=!SongService.canRestore();
     }
     function bind(){
