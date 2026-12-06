@@ -57,3 +57,35 @@ test('dragging near the content edge scrolls to offscreen sections and cancels c
   await expect(page.locator('.section-dragging,.section-drop-before,.section-drop-after')).toHaveCount(0);
   await order(page).toEqual(Array.from({length:8},(_,i)=>`区間${i}`));
 });
+
+async function moveHandle(page,handle,target,fraction=.9){
+  await handle.scrollIntoViewIfNeeded();
+  const from=await handle.boundingBox(),to=await target.boundingBox();
+  await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
+  await page.mouse.move(to.x+to.width/2,to.y+to.height*fraction,{steps:3});
+  // RAFを待たずに離しても最後の位置を使う。
+  await page.mouse.up();
+}
+test('downward section drag uses the header even when the destination body is tall',async({app,page})=>{
+  await page.setViewportSize({width:1280,height:1600});await app.loadYaml(yaml);
+  await page.locator('.section-region').last().locator('.group').click();
+  await moveHandle(page,page.locator('.section-handle').first(),page.locator('.section-header').last());
+  await order(page).toEqual(['Bメロ','Aメロ']);
+});
+test('groups move down, cross section boundaries, and enter an empty section',async({app,page})=>{
+  await page.setViewportSize({width:1280,height:1600});await app.loadYaml(yaml);
+  const regions=page.locator('.section-region');
+  const groupHandle=region=>region.locator('.group .handle').first();
+  await moveHandle(page,groupHandle(regions.first()),regions.first().locator('.g-head').last());
+  let doc=await app.exportDoc();expect(doc.groups.map(g=>g.pattern[0])).toEqual(['5/8','3/4','7/8']);
+  await moveHandle(page,groupHandle(regions.first()),regions.last().locator('.section-header'),.2);
+  doc=await app.exportDoc();expect(doc.groups.map(g=>g.pattern[0])).toEqual(['3/4','5/8','7/8']);
+  expect(doc.groups.map(g=>g.sectionId)).toEqual(['section-1','section-2','section-2']);
+  await moveHandle(page,groupHandle(regions.first()),regions.last().locator('.g-head').last());
+  await expect(regions.first().locator('.group')).toHaveCount(0);
+  await moveHandle(page,groupHandle(regions.last()),regions.first().locator('.section-header'));
+  doc=await app.exportDoc();expect(doc.groups.map(g=>g.pattern[0])).toEqual(['5/8','7/8','3/4']);
+  expect(doc.groups.map(g=>g.sectionId)).toEqual(['section-1','section-2','section-2']);
+  await app.click('undoBtn');await expect(regions.first().locator('.group')).toHaveCount(0);
+  await app.click('redoBtn');await expect(regions.first().locator('.group')).toHaveCount(1);
+});

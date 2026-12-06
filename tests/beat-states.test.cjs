@@ -1101,3 +1101,27 @@ test('section drag reordering moves all members once, preserves selection and su
   run(`armed=null;SequenceService.reorderSection(id,-1);SequenceService.reorderSection(id,3);SequenceService.reorderSection('missing',0);`);
   assert.equal(run('Store.getState().sections[2].id===id'),true);
 });
+
+test('group transfer targets a section and slot including empty sections, without losing data',()=>{
+  const run=load(['Domain','Store','HistoryService','SequenceService']);
+  run(`const Transport={running:()=>false,armKind:()=>null};
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const a=Store.getState().sections[0].id;
+    SequenceService.addGroup(a);SequenceService.addSection();
+    const b=Store.getState().sections[1].id;
+    const [one,two,three]=Store.getState().groups.map(g=>g.id);
+    const saved=JSON.stringify(Store.getState().groups[0].pattern);
+    SequenceService.transferGroup(one,a,1);`);
+  assert.equal(run('Store.getState().groups[1].id===one'),true);
+  run('SequenceService.transferGroup(one,b,0)');
+  assert.equal(run('Store.getState().groups[1].id===one && Store.getState().groups[1].sectionId===b'),true);
+  run('SequenceService.transferGroup(two,b,2)');
+  assert.equal(run('Store.getState().groups.filter(g=>g.sectionId===a).length'),0);
+  run('SequenceService.transferGroup(one,a,0)');
+  assert.equal(run('Store.getState().groups[0].id===one'),true);
+  assert.equal(run('JSON.stringify(Store.getState().groups[0].pattern)===saved'),true);
+  run('HistoryService.undo()');
+  assert.equal(run('Store.getState().groups.filter(g=>g.sectionId===a).length'),0);
+  run('HistoryService.redo()');
+  assert.equal(run('Store.getState().groups[0].sectionId===a'),true);
+});
