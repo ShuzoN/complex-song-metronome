@@ -1049,3 +1049,15 @@ test('whole playback uses the selected section video cue',()=>{
   run("Transport.clearArm();Transport.beginPlayback('all');PlaybackScheduler.pump(1);");
   assert.equal(run('PlaybackScheduler.queue[0].gid===next.id'),true);
 });
+
+test('restarting whole playback clears section selection and returns to the count',()=>{
+  const run=playbackHarness();
+  run(`group.sectionId='a';const later=Domain.makeGroup({sectionId:'b',reps:1});
+    state.groups=[group,later];state.selectedSectionId='b';state.countIn={beats:4,bpm:80};
+    Transport.start('all');PlaybackScheduler.pump(1);`);
+  assert.equal(run('PlaybackScheduler.queue[0].gid===later.id'),true);
+  run('Transport.restart();PlaybackScheduler.pump(1)');
+  assert.equal(run('state.selectedSectionId'),null);
+  assert.equal(run('PlaybackScheduler.queue[0].gid'),'__song_count__');
+  assert.equal(run('Transport.mode()'),'all');
+});

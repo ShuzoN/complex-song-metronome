@@ -880,6 +880,9 @@
 
     <!-- 再生バー：◁◁＝5秒戻す / □＝全体再生・停止（動画時は一時停止・再開） / ▷▷＝5秒送る。裏側は既存 Transport / VideoPadService を再利用 -->
     <div class="playbar">
+      <button class="pb-btn" id="pbRestart" type="button" aria-label="最初から再生">
+        <span class="pb-glyph">↤</span><span class="pb-sub">最初から</span>
+      </button>
       <button class="pb-btn pb-seek" id="pbSeekL" type="button" aria-label="5秒戻す">
         <span class="pb-glyph msym">fast_rewind</span><span class="pb-sub">5秒戻す</span>
       </button>
@@ -925,6 +928,9 @@
   </div>
 
   <div class="fs-controls">
+    <button class="fs-ctl" id="fsRestart" type="button" aria-label="最初から再生">
+      <span class="fs-ctl-glyph">↤</span><span class="fs-ctl-sub">最初から</span>
+    </button>
     <button class="fs-ctl fs-seek" id="fsSeekL" type="button" aria-label="5秒ずつ戻す">
       <span class="fs-ctl-glyph">◁◁</span><span class="fs-ctl-sub">5秒戻す</span>
     </button>
@@ -4501,6 +4507,13 @@
       view.updateTransport();
       view.padUpdate();
     }
+    function restart(){
+      if(armKind)armCancel();
+      stop(false);
+      const first=Domain.countGroup(Store.getState()) || Store.getState().groups.find(g=>g.pattern.rhythms.length);
+      Store.apply({selectedSectionId:null,activeId:first ? first.id : null},{sectionSelection:true,render:true,idle:true});
+      start("all");
+    }
     function startRec(){
       if(running || armKind){ stop(false); return; }       // レック中はトグルで停止
       if(!VideoGateway.ready()){ view.videoMsg("動画を読み込むと全体レックが使えます", true); return; }
@@ -4540,7 +4553,7 @@
       clearArm(){ armKind = null; },
       clearPending(){ pendingKind = null; },
       halt,
-      start, stop, startRec, beginPlayback, armCancel, wake, onVideoPlaying, onVideoStopped
+      start, stop, restart, startRec, beginPlayback, armCancel, wake, onVideoPlaying, onVideoStopped
     };
   })();
 
@@ -5742,11 +5755,13 @@
         pbPlayGlyph.textContent = "play_arrow"; pbPlaySub.textContent = "全体再生"; pbPlay.classList.remove("on");
       }
       const ready = PlaybackScheduler.plan().length > 0;
+      $("pbRestart").disabled=!ready;
       pbPlay.disabled = !ready && !running && !paused && !armed;   // 拍子が1つも無いときだけ不可
     }
     function bind(){
       pbSeekL.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(-1); });
       pbSeekR.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(1); });
+      $("pbRestart").addEventListener("click",()=>Transport.restart());
       pbPlay.addEventListener("pointerdown", e=>{ e.preventDefault(); center(); });
     }
     return { update, bind };
@@ -6036,6 +6051,9 @@
       el.seekR.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(1); });
       el.tapL.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(-1); });   // 左半分タップ
       el.tapR.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(1); });    // 右半分タップ
+      $("fsRestart").addEventListener("click",()=>{
+        userBrowseUntil=0;tlBrowseUntil=0;instantNext=true;Transport.restart();sync();
+      });
       el.play.addEventListener("pointerdown", e=>{ e.preventDefault(); center(); });
       // 区間見出しは選択・移動のみ。再生は中央の再生ボタンで開始する。
       el.timeline.addEventListener("click", e=>{
