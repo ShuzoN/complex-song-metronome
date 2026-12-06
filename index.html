@@ -368,13 +368,20 @@
   .dock .beats{border-bottom:none;padding-bottom:12px}
 
   /* 再生バー：◁◁＝5秒戻す / □＝全体再生・停止（動画時は一時停止・再開） / ▷▷＝5秒送る */
-  .playbar{display:grid;grid-template-columns:1fr 1.2fr 1fr;align-items:stretch;border-top:1px solid var(--rule)}
-  .pb-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:64px;
+  .playbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr);align-items:stretch;border-top:1px solid var(--rule);padding:8px 6px;gap:2px}
+  .pb-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:72px;min-width:0;padding:6px 2px;
     border:none;background:var(--panel);color:var(--ink);font-family:var(--mono);cursor:pointer;
     -webkit-tap-highlight-color:transparent}
-  .pb-btn + .pb-btn{border-left:1px solid var(--rule)}
+  .pb-btn + .pb-btn{border-left:none}
+  .pb-btn:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+  .pb-btn:not(:disabled):hover{background:rgba(142,113,50,.06)}
+  .pb-glyph{display:flex;align-items:center;justify-content:center;width:36px;height:36px}
+  .pb-play{border-radius:4px;background:rgba(142,113,50,.08)}
+  .pb-play .pb-glyph{border:1px solid var(--ink);border-radius:50%}
+  .pb-play .pb-sub{color:var(--ink)}
+  .pb-play.on .pb-glyph{border-color:var(--signal)}
   .pb-glyph{font-size:26px;line-height:1;letter-spacing:-.04em}
-  .pb-sub{font-size:9.5px;letter-spacing:.1em;color:var(--dim)}
+  .pb-sub{font-size:9.5px;letter-spacing:.04em;color:var(--dim);white-space:nowrap}
   .pb-play .pb-glyph{font-size:30px}
   .pb-play.on .pb-glyph{color:var(--signal)}          /* 再生・停止中はアイコンを赤に（塗りつぶさずフラット） */
   .pb-btn:not(:disabled):active{transform:translateY(1px)}
@@ -883,7 +890,7 @@
     <!-- 再生バー：◁◁＝5秒戻す / □＝全体再生・停止（動画時は一時停止・再開） / ▷▷＝5秒送る。裏側は既存 Transport / VideoPadService を再利用 -->
     <div class="playbar">
       <button class="pb-btn" id="pbRestart" type="button" aria-label="最初から再生">
-        <span class="pb-glyph">↤</span><span class="pb-sub">最初から</span>
+        <span class="pb-glyph" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zm3 7 10 7V5z"/></svg></span><span class="pb-sub">最初から</span>
       </button>
       <button class="pb-btn pb-seek" id="pbSeekL" type="button" aria-label="5秒戻す">
         <span class="pb-glyph msym">fast_rewind</span><span class="pb-sub">5秒戻す</span>
