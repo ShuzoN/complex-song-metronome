@@ -131,6 +131,10 @@
   /* sequence header */
   .seq-head{border-top:1px solid var(--ink);padding:13px 14px 0}
   .seq-top{display:flex;align-items:center;gap:10px}
+  .song-library{display:flex;align-items:center;gap:8px;padding:8px 0}
+  .song-library label{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+  .song-library select{flex:1;min-width:0;height:32px;background:var(--panel);color:var(--ink);border:1px solid var(--rule)}
+  .song-library button{height:32px;padding:0 8px}
   .seq-name{
     display:block;width:100%;margin:5px 0 0;padding:2px 0 6px;
     font-family:var(--body);font-size:16px;font-weight:500;color:var(--ink);
@@ -811,7 +815,7 @@
 
   <div class="seq-head">
     <div class="seq-top">
-      <span class="g-label">シーケンス</span>
+      <span class="g-label">曲</span>
       <span class="seq-sum" id="seqSum"></span>
       <span class="hist">
         <button id="undoBtn" type="button" aria-label="元に戻す" title="元に戻す（Ctrl/⌘+Z）">↶</button>
@@ -822,8 +826,12 @@
         <label class="wide" for="ioFile" id="ioFileLabel" title="YAMLファイルを読み込む">読込</label>
       </span>
     </div>
+    <div class="song-library" role="group" aria-label="曲の一覧">
+      <label>曲 <select id="songSelect" aria-label="編集する曲"></select></label>
+      <button id="songAdd" type="button">＋ 曲を追加</button>
+    </div>
     <input class="seq-name" id="seqName" type="text" value="シーケンス1"
-           placeholder="シーケンス名" aria-label="シーケンス名" maxlength="60">
+           placeholder="曲名" aria-label="曲名" maxlength="60">
     <p class="io-msg" id="ioMsg" role="status" hidden></p>
   </div>
 
@@ -2733,6 +2741,8 @@
       commit(){ past.push(capture()); if(past.length > MAX) past.shift(); future.length = 0; onChange(); },
       undo(){ if(!past.length) return; future.push(capture()); apply(past.pop()); onChange(); },
       redo(){ if(!future.length) return; past.push(capture()); apply(future.pop()); onChange(); },
+      exportHistory(){return {past:past.slice(),future:future.slice()};},
+      importHistory(history){past=history ? history.past.slice() : [];future=history ? history.future.slice() : [];onChange();},
       canUndo(){ return past.length > 0; },
       canRedo(){ return future.length > 0; }
     };
@@ -3624,6 +3634,57 @@
     return { toDto, toEntity };
   })();
 
+  /* 曲ごとの独立したシーケンスを保持。編集・再生対象は選択中の1曲。 */
+  const SongService = (() => {
+    let songs=[], saved=[], histories=[], active=0;
+    const copy=value=>JSON.parse(JSON.stringify(value));
+    const serialized=song=>Yaml.stringify(SequenceMapper.toDto(song));
+    function ensure(){if(!songs.length){songs=[SequenceIO.currentSequence()];saved=[serialized(songs[0])];}}
+    function capture(){ensure();songs[active]=copy(SequenceIO.currentSequence());histories[active]=HistoryService.exportHistory();}
+    function show(index){
+      const song=copy(songs[index]); active=index;
+      if(Transport.running() || Transport.armKind() || VideoPadService.isPaused())Transport.stop(false);
+      // 前の曲の動画を持ち越さない。
+      VideoGateway.clear();
+      SequenceService.replaceSequence(song,[],song.video);
+      HistoryService.importHistory(histories[active]);
+      Store.apply(null,{render:true,idle:true,song:true});
+    }
+    return {
+      list(){ensure();return songs.map((song,i)=>({name:i===active ? Store.getState().seqName : song.name,index:i}));},
+      active:()=>active,
+      select(index){
+        ensure();index=Number(index);
+        if(!Number.isInteger(index) || index<0 || index>=songs.length || index===active)return;
+        capture();show(index);
+      },
+      add(){
+        capture();
+        songs.push(Domain.makeSequence({name:"曲"+(songs.length+1),tempo:120,groups:[Domain.makeGroup({reps:8})]}));
+        saved.push(null);show(songs.length-1);
+      },
+      markSaved(){capture();saved[active]=serialized(songs[active]);},
+      dirty(){capture();return songs.some((song,i)=>serialized(song)!==saved[i]);},
+      draft(){
+        capture();return {songs:songs.map(SequenceMapper.toDto),selectedSong:active,saved:saved.slice()};
+      },
+      importSong(doc){
+        const parsed=SequenceMapper.toEntity(doc);
+        capture();songs[active]=parsed.sequence;saved[active]=serialized(parsed.sequence);histories[active]=null;show(active);
+        return parsed;
+      },
+      importDocument(doc){
+        const docs=Array.isArray(doc && doc.songs) ? doc.songs : [doc];
+        if(!docs.length)throw new Error("曲がありません");
+        const parsed=docs.map(SequenceMapper.toEntity);
+        songs=parsed.map(x=>x.sequence);saved=songs.map((_,i)=>Array.isArray(doc.saved) && typeof doc.saved[i]==="string" ? doc.saved[i] : null);histories=[];
+        const selected=Number(doc.selectedSong);
+        show(Number.isInteger(selected) && selected>=0 && selected<songs.length ? selected : 0);
+        return {sequence:songs[active],notes:parsed.flatMap(x=>x.notes),count:songs.length};
+      }
+    };
+  })();
+
   /* ---------- SequenceIO（保存／読込のオーケストレーション。DOM の say は呼ばず結果を戻り値で返す） ---------- */
   const SequenceIO = (() => {
     function fileName(name){
@@ -3651,8 +3712,7 @@
     }
     // 生テキスト → 取り込み。成功メッセージ（注記込み）を返す。失敗は例外
     function importText(text){
-      const { sequence, notes, rawVideo } = SequenceMapper.toEntity(Yaml.parse(text));
-      SequenceService.replaceSequence(sequence, notes, rawVideo);   // video 読めなければ notes に注記が追加される
+      const { sequence, notes } = SongService.importSong(Yaml.parse(text));
       const bars = Domain.totalBars(sequence.groups);
       return ["読み込みました：" + sequence.groups.length + " グループ / " + bars + " 小節"].concat(notes).join("\n");
     }
@@ -3662,18 +3722,17 @@
   /* ---------- DraftService（未保存の編集を localStorage に自動退避し、離脱時に警告）----------
      ・canonical … 「保存されるのと同じ YAML テキスト」。生成は決定論的（キー順固定・toFixed(2) 正規化）
                    なので、文字列比較だけで差分＝未保存判定ができる（deepEqual 不要）。
-     ・baseline  … 最後にファイル保存/読込した時点の canonical。これと違えば「未保存」。
-     ・下書きは未保存のときだけ localStorage に置き、保存/一致で消す（＝下書きの存在＝未保存）。
+     ・保存状態は曲ごとに管理し、別の曲を保存しても他曲の未保存編集を維持する。
+     ・未保存編集と複数曲の一覧を localStorage に退避し、再読み込みで復元する。
      ・キーは曲名。リネーム時は旧キーを消して新キーへ移す。 */
   const DraftService = (() => {
-    let baseline = "";        // 最後に保存/読込した時点の canonical YAML
     let dirty = false;
     let activeName = null;    // 現在 draft を書いているキー名（リネーム追従用）
     let timer = null;
     let onDirtyChange = () => {};
 
     function canonical(){
-      return Yaml.stringify(SequenceMapper.toDto(SequenceIO.currentSequence()));
+      return JSON.stringify(SongService.draft());
     }
     function setDirty(v){
       if(dirty === v) return;
@@ -3684,9 +3743,9 @@
     function persist(){
       const name = Store.getState().seqName;
       const cur = canonical();
-      const nowDirty = (cur !== baseline);
+      const nowDirty = SongService.dirty();
       if(activeName != null && activeName !== name) DraftGateway.remove(activeName);  // リネーム追従：旧キー掃除
-      if(nowDirty){
+      if(nowDirty || SongService.list().length>1){
         DraftGateway.write(name, cur);
         DraftGateway.setActive(name);
         activeName = name;
@@ -3705,28 +3764,23 @@
     // 保存/読込の成功時：今の状態を基準に据え直し、下書きを片付ける（＝クリーン）
     function markClean(){
       clearTimeout(timer);
-      if(activeName != null) DraftGateway.remove(activeName);
-      DraftGateway.remove(Store.getState().seqName);
-      DraftGateway.setActive(null);
-      activeName = null;
-      baseline = canonical();
-      setDirty(false);
+      SongService.markSaved();
+      persist();
     }
     function isDirty(){ return dirty; }
 
     // 起動時：直近アクティブな下書きがあれば復元し、未保存として扱う。復元したら true
     function init(opts){
       onDirtyChange = (opts && opts.onDirtyChange) || (() => {});
-      baseline = canonical();                       // 既定（初期）状態を基準に
       let restored = false;
       const name = DraftGateway.getActive();
       if(name != null){
         const text = DraftGateway.read(name);
         if(text){
           try{
-            SequenceIO.importText(text);            // ファイル読込と同じ経路で復元
+            SongService.importDocument(text.trimStart().startsWith("{") ? JSON.parse(text) : Yaml.parse(text)); // 旧下書きも復元
             activeName = name;
-            setDirty(true);                          // baseline（初期状態）と違う＝未保存
+            setDirty(SongService.dirty());
             restored = true;
           }catch(_){ DraftGateway.remove(name); DraftGateway.setActive(null); }
         }
@@ -5186,6 +5240,26 @@
     }
 
     return { startDrag, render, summary, applyTitle, updateHistory, afterRestore, syncBpm, bind };
+  })();
+
+  const SongView = (() => {
+    function render(meta){
+      if(meta && meta.song) $("ytUrl").value=VideoGateway.url();
+      const select=$("songSelect"), list=SongService.list();
+      const key=JSON.stringify(list);
+      if(select.dataset.key!==key){
+        select.innerHTML="";
+        list.forEach(song=>{const option=document.createElement("option");option.value=song.index;option.textContent=song.name;select.appendChild(option);});
+        select.dataset.key=key;
+      }
+      select.value=String(SongService.active());
+    }
+    function bind(){
+      $("songSelect").addEventListener("change",e=>SongService.select(e.target.value));
+      $("songAdd").addEventListener("click",()=>SongService.add());
+      Store.subscribe(render);render();
+    }
+    return {bind,render};
   })();
 
   /* ---------- TempoView（テンポ表示と操作） ---------- */
@@ -7105,6 +7179,7 @@
   VolumeView.bind();
   LatencyView.bind();
   SequenceView.bind();
+  SongView.bind();
   TransportView.bind();
   PlaybarView.bind();
   FullscreenView.bind();
@@ -7123,7 +7198,7 @@
 
   /* ---------- 下書きの自動退避・復元・離脱警告 ---------- */
   const restoredDraft = DraftService.init({ onDirtyChange: () => SequenceView.applyTitle() });
-  if(restoredDraft) IoView.say("前回の未保存の編集を復元しました（ファイルにはまだ保存されていません）", false);
+  if(restoredDraft) IoView.say("前回の曲一覧と編集内容を復元しました", false);
   // 未保存のままページを離れようとしたら確認（PC は有効／モバイルはベストエフォート。保全は下書きが担保）
   window.addEventListener("beforeunload", (e)=>{
     if(!DraftService.isDirty()) return;
