@@ -1077,3 +1077,51 @@ test('standard clicks override accents and mutes across meters without changing 
   assert.equal(run('BeatClickService.level(state.groups[0].pattern.rhythms[0],0,0)'), 'mute');
   assert.equal(run('BeatClickService.level(state.groups[0].pattern.rhythms[0],1,1)'), 'accent');
 });
+
+test('section drag reordering moves all members once, preserves selection and supports undo',()=>{
+  const run=load(['Domain','Store','HistoryService','SequenceService']);
+  run(`let busy=false,armed=null;
+    const Transport={running:()=>busy,armKind:()=>armed};
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    SequenceService.addGroup(Store.getState().sections[0].id);
+    SequenceService.addSection();SequenceService.addSection();
+    const original=Store.snapshot(), id=Store.getState().sections[0].id;
+    const members=Store.getState().groups.filter(g=>g.sectionId===id).map(g=>g.id).join(',');
+    Store.apply({selectedSectionId:id});
+    SequenceService.reorderSection(id,2);`);
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+  assert.equal(run("Store.getState().groups.slice(-2).map(g=>g.id).join(',')===members"),true);
+  assert.equal(run('Store.getState().selectedSectionId===id'),true);
+  run('HistoryService.undo()');
+  assert.equal(run('Store.getState().sections[0].id===id'),true);
+  run('HistoryService.redo()');
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+  run(`busy=true;SequenceService.reorderSection(id,0);busy=false;armed='all';SequenceService.reorderSection(id,0);`);
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+  run(`armed=null;SequenceService.reorderSection(id,-1);SequenceService.reorderSection(id,3);SequenceService.reorderSection('missing',0);`);
+  assert.equal(run('Store.getState().sections[2].id===id'),true);
+});
+
+test('group transfer targets a section and slot including empty sections, without losing data',()=>{
+  const run=load(['Domain','Store','HistoryService','SequenceService']);
+  run(`const Transport={running:()=>false,armKind:()=>null};
+    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
+    const a=Store.getState().sections[0].id;
+    SequenceService.addGroup(a);SequenceService.addSection();
+    const b=Store.getState().sections[1].id;
+    const [one,two,three]=Store.getState().groups.map(g=>g.id);
+    const saved=JSON.stringify(Store.getState().groups[0].pattern);
+    SequenceService.transferGroup(one,a,1);`);
+  assert.equal(run('Store.getState().groups[1].id===one'),true);
+  run('SequenceService.transferGroup(one,b,0)');
+  assert.equal(run('Store.getState().groups[1].id===one && Store.getState().groups[1].sectionId===b'),true);
+  run('SequenceService.transferGroup(two,b,2)');
+  assert.equal(run('Store.getState().groups.filter(g=>g.sectionId===a).length'),0);
+  run('SequenceService.transferGroup(one,a,0)');
+  assert.equal(run('Store.getState().groups[0].id===one'),true);
+  assert.equal(run('JSON.stringify(Store.getState().groups[0].pattern)===saved'),true);
+  run('HistoryService.undo()');
+  assert.equal(run('Store.getState().groups.filter(g=>g.sectionId===a).length'),0);
+  run('HistoryService.redo()');
+  assert.equal(run('Store.getState().groups[0].sectionId===a'),true);
+});
