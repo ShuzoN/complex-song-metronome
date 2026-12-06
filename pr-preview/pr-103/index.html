@@ -2826,15 +2826,6 @@
           if(s.activeId === id) s.activeId = null;
         }, {render:true, idle:true});
       },
-      moveGroupToSection(id,sectionId){
-        const s=Store.getState(), g=s.groups.find(x=>x.id===id);
-        if(!g || g.sectionId===sectionId || !s.sections.some(x=>x.id===sectionId) || Transport.running())return;
-        HistoryService.commit();
-        Store.apply(()=>{
-          s.groups=s.groups.filter(x=>x.id!==id);g.sectionId=sectionId;s.groups.push(g);
-          Object.assign(s,Domain.arrangeSections(s.groups,s.sections));s.activeId=id;
-        },{render:true,idle:true});
-      },
       moveGroup(from, to){
         const s = Store.getState();
         if(to < 0 || to >= s.groups.length || from === to) return;
@@ -4843,15 +4834,6 @@
       }
 
       if(expanded){
-        const move = document.createElement("select");
-        move.setAttribute("aria-label","別の区間へ移動"); move.disabled=running;
-        const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="区間へ移動…";move.appendChild(placeholder);
-        st.sections.filter(x=>x.id!==g.sectionId).forEach(section=>{
-          const option=document.createElement("option");option.value=section.id;option.textContent=section.name;move.appendChild(option);
-        });
-        move.addEventListener("change",()=>SequenceService.moveGroupToSection(g.id,move.value));
-        head.appendChild(move);
-
         /* グループ個別 BPM（名前とコピー/削除の間にインライン配置）。空欄＝基準テンポに追従、
            値を入れるとその区間だけ固定。プレースホルダに基準値を出して「空欄で何に追従するか」を示す */
         {
