@@ -197,8 +197,12 @@
   .handle{width:24px;height:30px;flex:none;border:1px solid var(--rule);background:var(--panel);color:var(--dim);font-size:11px;line-height:1;display:grid;place-items:center;cursor:grab;touch-action:none}
   .handle:active{cursor:grabbing}
   .handle:disabled{opacity:.3;cursor:default}
+  .section-header{flex-wrap:wrap;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 6px;border-top:2px solid var(--brass);margin-top:12px}
+  .section-actions{display:flex;flex-wrap:wrap;gap:4px;width:100%}
+  .section-header label{flex:1;min-width:0;font-size:12px}
+  .section-header input{width:140px;max-width:100%;height:30px;padding:0 6px;border:1px solid var(--rule);background:var(--panel);color:var(--ink)}
+  .section-header button{padding:6px;font-size:11px}
   .g-name{flex:1 1 110px;min-width:0;height:30px;font-family:var(--body);font-size:13px;color:var(--ink);background:#FFF;border:1px solid var(--rule);border-radius:0;padding:0 7px}
-  .g-name:focus{border-color:var(--ink);outline:none}
   .g-title{flex:1 1 90px;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .g-times{font-family:var(--mono);font-size:11.5px;color:var(--brass);white-space:nowrap;letter-spacing:.04em}
   .group.playing .g-times{color:var(--signal)}
@@ -1925,6 +1929,8 @@
       return {
         id: uid(),
         name: (spec.name == null || String(spec.name) === "") ? "リズムグループ" : String(spec.name),
+        sectionId: spec.sectionId || null,
+        section: String(spec.section || "").trim(),
         reps: reps,
         bpm: normBpm(spec.bpm),                 // このグループ個別の BPM。null=基準（上部メトロノーム）に追従
         toBpm: normBpm(spec.toBpm),             // 到達BPM。null=テンポ一定。値があるとグループ末尾へ向けて線形変化
@@ -1940,6 +1946,8 @@
       return {
         id: uid(),
         name: g.name + " のコピー",
+        sectionId: g.sectionId || null,
+        section: g.section || "",
         reps: g.reps,
         bpm: g.bpm != null ? g.bpm : null,
         toBpm: g.toBpm != null ? g.toBpm : null,
@@ -1950,16 +1958,34 @@
         swing: DrumDomain.normSwing(g.swing)
       };
     }
+    function arrangeSections(groups, sections){
+      const result = (sections || []).map(x=>({id:String(x.id || uid()),name:String(x.name || "区間")}));
+      let previous = null, legacy = null;
+      groups.forEach(g=>{
+        let section = result.find(x=>x.id===g.sectionId);
+        if(!section){
+          if(!g.sectionId && legacy && previous === (g.section || g.name || "")) section=legacy;
+          else { section={id:g.sectionId || uid(),name:g.section || (g.name && !g.name.startsWith("リズムグループ") ? g.name : "区間1")}; result.push(section); }
+        }
+        previous=g.section || g.name || ""; legacy=section; g.sectionId=section.id;
+      });
+      const ordered = result.flatMap(section=>groups.filter(g=>g.sectionId===section.id));
+      result.forEach(section=>ordered.filter(g=>g.sectionId===section.id).forEach((g,i)=>{
+        g.section=section.name; g.name=section.name+"・リズム"+(i+1);
+      }));
+      return {sections:result,groups:ordered};
+    }
     // Sequence entity：バラバラの name/tempo/preroll/video/groups を1つに正規化する
     function makeSequence(spec){
       spec = spec || {};
       const pre = Number(spec.preroll);
+      const arranged = arrangeSections((spec.groups || []).map(g=>(g && g.id) ? g : makeGroup(g)),spec.sections);
       return {
         name: (spec.name == null || String(spec.name) === "") ? "無題のシーケンス" : String(spec.name),
         tempo: clampTempo(spec.tempo, 120),
         preroll: isNaN(pre) ? 0 : Math.min(60, Math.max(0, pre)),
         video: spec.video == null ? null : spec.video,
-        groups: (spec.groups || []).map(g => (g && g.id) ? g : makeGroup(g))
+        groups: arranged.groups, sections: arranged.sections
       };
     }
     // 派生計算：サマリー表示（くり返し込みの総小節数）と、取り込みメッセージ（くり返し無視の拍子数）
@@ -1977,7 +2003,7 @@
       isDefaultTupletAccent, isTupletHead, tupletAccentDto,
       pulses, beatOfPulse, subOfPulse, clickLevel,
       termFor, makePattern, makeGroup, cloneGroup,
-      makeSequence, summaryCounts, totalBars
+      arrangeSections, makeSequence, summaryCounts, totalBars
     };
   })();
 
@@ -1999,6 +2025,7 @@
       activeId: null,
       preroll: 0
     };
+    Object.assign(state, Domain.arrangeSections(state.groups));
     state.activeId = state.groups[0].id;
     const listeners = [];
     const emit = meta => { for(const fn of listeners) fn(meta || {}); };
@@ -2016,13 +2043,13 @@
       // 履歴に載せる編集状態のみを直列化（テンポ・preroll は対象外）
       snapshot(){
         return JSON.stringify({
-          seqName: state.seqName, groups: state.groups, activeId: state.activeId,
+          seqName: state.seqName, sections: state.sections, groups: state.groups, activeId: state.activeId,
           groupSeq: state.groupSeq, pickNum: state.pickNum, pickDen: state.pickDen
         });
       },
       restore(s){
         const d = JSON.parse(s);
-        state.groups = d.groups; state.activeId = d.activeId; state.groupSeq = d.groupSeq;
+        Object.assign(state, Domain.arrangeSections(d.groups,d.sections)); state.activeId = d.activeId; state.groupSeq = d.groupSeq;
         state.pickNum = d.pickNum; state.pickDen = d.pickDen; state.seqName = d.seqName;
         if(state.activeId && !state.groups.some(g=>g.id===state.activeId)) state.activeId = null;
       }
@@ -2154,9 +2181,15 @@
                  "name: " + scalarStr(dto.name), "tempo: " + dto.tempo];
       if(dto.preroll != null) L.push("preroll: " + dto.preroll.toFixed(2));
       if(dto.video) L.push("video: " + scalarStr(dto.video));
+      if(dto.sections){
+        L.push("", "sections:");
+        dto.sections.forEach(x=>{ L.push("  - id: " + scalarStr(x.id), "    name: " + scalarStr(x.name)); });
+      }
       L.push("", "groups:");
       dto.groups.forEach(g=>{
         L.push("  - name: " + scalarStr(g.name));
+        if(g.section) L.push("    section: " + scalarStr(g.section));
+        if(g.sectionId) L.push("    sectionId: " + scalarStr(g.sectionId));
         L.push("    repeat: " + g.repeat);
         if(g.bpm != null) L.push("    bpm: " + g.bpm);   // 上書きがあるグループだけ出力
         if(g.toBpm != null) L.push("    toBpm: " + g.toBpm);   // 到達BPM（線形テンポ変化）があるグループだけ出力
@@ -2733,14 +2766,45 @@
         Store.apply({preroll: v}, {preroll:true});
         return v;
       },
-      addGroup(){
+      addGroup(sectionId){
         HistoryService.commit();
-        Store.apply(s => {
+        Store.apply(s=>{
+          let section=s.sections.find(x=>x.id===sectionId);
+          if(!section){ const selected=s.groups.find(x=>x.id===s.activeId); section=s.sections.find(x=>selected && x.id===selected.sectionId) || s.sections[0]; }
           s.groupSeq++;
-          const g = Domain.makeGroup({name:"リズムグループ"+s.groupSeq, rhythms:[{num:4,den:4}], reps:8, bpm:s.bpm});
-          s.groups.push(g);
-          s.activeId = g.id;
-        }, {render:true});
+          const g=Domain.makeGroup({sectionId:section.id,reps:8,bpm:s.bpm,rhythms:[{num:4,den:4}]});
+          s.groups.push(g); Object.assign(s,Domain.arrangeSections(s.groups,s.sections)); s.activeId=g.id;
+        },{render:true,idle:true});
+      },
+      addSection(){
+        if(Transport.running()) return;
+        HistoryService.commit();
+        Store.apply(s=>{
+          const section={id:Domain.uid(),name:"区間"+(s.sections.length+1)};
+          s.sections.push(section);
+          const g=Domain.makeGroup({sectionId:section.id,reps:8,bpm:s.bpm});
+          s.groups.push(g); s.groupSeq++; s.activeId=g.id;
+          Object.assign(s,Domain.arrangeSections(s.groups,s.sections));
+        },{render:true,idle:true});
+      },
+      renameSection(id,name){
+        if(Transport.running()) return;
+        const section=Store.getState().sections.find(x=>x.id===id);
+        if(!section || section.name===name.trim()) return;
+        HistoryService.commit();
+        Store.apply(s=>{section.name=name.trim() || "区間";Object.assign(s,Domain.arrangeSections(s.groups,s.sections));},{render:true});
+      },
+      moveSection(id,dir){
+        const s=Store.getState(), i=s.sections.findIndex(x=>x.id===id), j=i+dir;
+        if(Transport.running() || i<0 || j<0 || j>=s.sections.length) return;
+        HistoryService.commit();
+        Store.apply(()=>{[s.sections[i],s.sections[j]]=[s.sections[j],s.sections[i]];Object.assign(s,Domain.arrangeSections(s.groups,s.sections));},{render:true,idle:true});
+      },
+      removeSection(id){
+        const s=Store.getState();
+        if(Transport.running() || s.sections.length<=1) return;
+        HistoryService.commit();
+        Store.apply(()=>{s.sections=s.sections.filter(x=>x.id!==id);s.groups=s.groups.filter(g=>g.sectionId!==id);if(!s.groups.some(g=>g.id===s.activeId))s.activeId=null;},{render:true,idle:true});
       },
       duplicateGroup(id){
         HistoryService.commit();
@@ -2748,6 +2812,7 @@
           const i = s.groups.findIndex(g=>g.id===id);
           const copy = Domain.cloneGroup(s.groups[i]);
           s.groups.splice(i+1, 0, copy);
+          Object.assign(s,Domain.arrangeSections(s.groups,s.sections));
           s.activeId = copy.id;
         }, {render:true, idle:true});
       },
@@ -2757,6 +2822,7 @@
         Store.apply(s => {
           const i = s.groups.findIndex(g=>g.id===id);
           s.groups.splice(i,1);
+          Object.assign(s,Domain.arrangeSections(s.groups,s.sections));
           if(s.activeId === id) s.activeId = null;
         }, {render:true, idle:true});
       },
@@ -2765,7 +2831,7 @@
         if(to < 0 || to >= s.groups.length || from === to) return;
         HistoryService.commit();
         const id = s.groups[from].id;
-        Store.apply(st => { const [g] = st.groups.splice(from,1); st.groups.splice(to,0,g); }, {render:true, focusHandle:id});
+        Store.apply(st => { const destination=st.groups[to].sectionId; const [g] = st.groups.splice(from,1); g.sectionId=destination; st.groups.splice(to,0,g); Object.assign(st,Domain.arrangeSections(st.groups,st.sections)); }, {render:true, focusHandle:id});
       },
       toggleActive(id){
         Store.apply(s => { s.activeId = (s.activeId === id) ? null : id; }, {render:true});
@@ -2779,7 +2845,7 @@
         HistoryService.commit();                            // 読み込みも Undo で戻せる
         Store.apply(s => {
           s.seqName = sequence.name;
-          s.groups = sequence.groups;
+          s.groups = sequence.groups; s.sections=sequence.sections;
           s.groupSeq = sequence.groups.length;
           s.activeId = null;
         }, {seqName:true});
@@ -2797,9 +2863,6 @@
   /* GroupService … リズムグループ単体の属性：名前・くり返し・動画位置（cue / rep 単位の repCues） */
   const GroupService = (() => {
     return {
-      setName(id, name){
-        Store.apply(s => { const g = s.groups.find(x=>x.id===id); if(g) g.name = name; }, {});
-      },
       setReps(id, value){
         HistoryService.commit();
         Store.apply(s => {
@@ -3482,6 +3545,7 @@
         tempo: seq.tempo,
         preroll: (seq.preroll > 0) ? seq.preroll : null,
         video: seq.video || null,
+        sections: (seq.sections || []).map((x,i)=>({id:"section-"+(i+1),name:x.name})),
         groups: seq.groups.map(g => {
           // アクセントが既定（先頭拍のみ）から外れている、連符が付いている、連符アクセント位置をずらしている
           // 拍子が1つでもあれば {meter, accents, tuplet, tupletAccent} のマップ形式へ。
@@ -3490,6 +3554,8 @@
             || !Domain.isDefaultTupletAccent(r) || (r.muted || []).length > 0);
           return {
             name: g.name,
+            section: g.section || null,
+            sectionId: g.sectionId ? "section-"+((seq.sections || []).findIndex(x=>x.id===g.sectionId)+1) : null,
             repeat: g.reps,
             // グループ個別 BPM は上書きがあるときだけ出力（無ければ非出力＝基準追従・後方互換）
             bpm: (g.bpm != null) ? g.bpm : null,
@@ -3537,6 +3603,7 @@
         if(!rhythms.length) notes.push((idx+1) + "番目のグループに拍子がないため、4/4拍子を追加しました");
         return Domain.makeGroup({
           name: (g.name == null || String(g.name) === "") ? "リズムグループ"+(idx+1) : String(g.name),
+          section: g.section, sectionId:g.sectionId,
           reps: g.repeat,
           bpm: g.bpm,                                    // 無指定/不正は normBpm が null 化＝基準追従
           toBpm: g.toBpm,                                // 同上。null＝テンポ一定
@@ -3551,7 +3618,7 @@
       if(!groups.length){ groups.push(Domain.makeGroup({name:"リズムグループ1", reps:1})); notes.push("グループが空だったので、4/4拍子を持つグループを1つ作りました"); }
       if(dropped) notes.push(dropped + " 件の拍子は読み込めませんでした（分母・分子とも " + Domain.DEN_MIN + "〜" + Domain.DEN_MAX + " の整数です）");
 
-      const sequence = Domain.makeSequence({ name: doc.name, tempo: doc.tempo, preroll: doc.preroll, video: doc.video, groups });
+      const sequence = Domain.makeSequence({ name: doc.name, tempo: doc.tempo, preroll: doc.preroll, video: doc.video, groups, sections:doc.sections });
       return { sequence, notes, rawVideo: doc.video };
     }
     return { toDto, toEntity };
@@ -3568,7 +3635,7 @@
       const s = Store.getState();
       return Domain.makeSequence({
         name: s.seqName, tempo: s.bpm, preroll: s.preroll,
-        video: VideoGateway.url() || null, groups: s.groups
+        video: VideoGateway.url() || null, groups: s.groups, sections:s.sections
       });
     }
     async function save(){
@@ -3680,7 +3747,7 @@
      ・vt は各 rep の repCues（無ければ rep0 は group.cue）でアンカーし、rep 内は bpm 補間。
        VideoPadService が indexAtVideo(vt) で「動画位置に一致する拍」を引き当て、そこからフィットさせる。 */
   const PlaybackService = (() => {
-    const isSoloMode = m => m === "solo";
+    const isSoloMode = m => m === "solo" || m === "section";
     let frame = null;                          // 唯一の timeline state（singleton）
     // 対象グループ列（solo/lead は該当グループのみ、他は拍子を持つ全グループ）
     // tail=true（全画面のグループ再生）は曲全体（拍子ありの全グループ）を返す。再生の開始位置だけを
@@ -3688,10 +3755,16 @@
     // より前のセクションへも遡れ、そのまま曲末尾まで連続再生できる。
     function targetGroups(mode, soloId, tail){
       const groups = Store.getState().groups;
+      if(mode === "section" && soloId){
+        const selected=groups.find(g=>g.id===soloId);
+        return groups.filter(g=>selected && g.sectionId===selected.sectionId && g.pattern.rhythms.length);
+      }
       if(isSoloMode(mode) && soloId && !tail){
         return groups.filter(g => g.id === soloId && g.pattern.rhythms.length);
       }
-      return groups.filter(g => g.pattern.rhythms.length);
+      const sections=Store.getState().sections || [];
+      const ordered=sections.flatMap(section=>groups.filter(g=>g.sectionId===section.id));
+      return (ordered.length===groups.length ? ordered : groups).filter(g => g.pattern.rhythms.length);
     }
     // 現在の対象グループ列（guards / UI 用。running 依存で従来の plan() と同一）
     function plan(){
@@ -4024,8 +4097,8 @@
       endWaiting(){}, prerollTick(){}, clearBeats(){}, paintBeats(){}, showPulse(){}, showTempo(){},
       highlight(){}, setBeatDot(){}, beat(){}, readPreroll(){ return 0; }, stampCueView(){}, padUpdate(){}, padReset(){}
     };
-    const isSoloMode = m => m === "solo";
-    const baseStatus = () => loopGroup ? "グループ無限再生" : isSoloMode(mode) ? "グループ再生" : "再生中";
+    const isSoloMode = m => m === "solo" || m === "section";
+    const baseStatus = () => mode === "section" ? (loopGroup ? "区間無限再生" : "区間再生") : loopGroup ? "グループ無限再生" : isSoloMode(mode) ? "グループ再生" : "再生中";
 
     function soloTarget(){
       const g = Store.findGroup(Store.getState().activeId);
@@ -4066,7 +4139,7 @@
     function finishCycle(){
       if(!loopGroup){ stop(true); return; }
       halt();
-      start("solo", {loop:true, loopCue});
+      start(mode === "section" ? "section" : "solo", {loop:true, loopCue});
     }
     function syncSpeed(){
       const now = ClockGateway.now(), ratio = PlaybackScheduler.syncRate(now);
@@ -4221,7 +4294,7 @@
     function start(kind, opts){
       if(kind !== "all" && !soloTarget()) return;
       if(kind === "all" && !PlaybackScheduler.plan().length) return;
-      loopGroup = kind === "solo" && !!(opts && opts.loop);
+      loopGroup = isSoloMode(kind) && !!(opts && opts.loop);
       loopCue = loopGroup ? (opts.loopCue != null ? opts.loopCue : cueOf(kind)) : null;
       if(loopGroup && loopCue == null && VideoGateway.armed()) loopCue = VideoGateway.time() || 0;
       soloTail = !loopGroup && !!(opts && opts.tail) && kind !== "all";   // solo 起点から末尾まで連続（全画面のグループ再生）
@@ -4761,18 +4834,6 @@
       }
 
       if(expanded){
-        const name = document.createElement("input");
-        name.className = "g-name"; name.type = "text"; name.value = g.name;
-        name.setAttribute("aria-label", "リズムグループ名");
-        let typing = false;
-        name.addEventListener("focus", ()=>{ typing = false; });
-        name.addEventListener("blur", ()=>{ typing = false; });
-        name.addEventListener("input", e=>{
-          if(!typing){ HistoryService.commit(); typing = true; }   // 連続入力は1回分の履歴にまとめる
-          GroupService.setName(g.id, e.target.value);
-        });
-        head.appendChild(name);
-
         /* グループ個別 BPM（名前とコピー/削除の間にインライン配置）。空欄＝基準テンポに追従、
            値を入れるとその区間だけ固定。プレースホルダに基準値を出して「空欄で何に追従するか」を示す */
         {
@@ -4820,11 +4881,6 @@
         acts.appendChild(del);
         head.appendChild(acts);
       }else{
-        const title = document.createElement("span");
-        title.className = "g-title";
-        title.textContent = g.name;
-        head.appendChild(title);
-
         // このブロックの実効BPM（g.bpm があればそれ、無ければ基準テンポに追従）をタイトルと同じ行に右寄せ表示。
         // ヘッダーの flex 行に入れることで、タイトルと横（右寄せ）だけでなく縦（中央）も揃う
         const own = g.bpm != null;
@@ -4973,7 +5029,7 @@
     function startDrag(e, index, card){
       if(Transport.running() || state().groups.length < 2) return;
       e.preventDefault();
-      const cards = [...groupsEl.children];
+      const cards = [...groupsEl.querySelectorAll(".group")];
       drag = {
         index, card, target:index, startY:e.clientY,
         rects: cards.map(c=>c.getBoundingClientRect()),
@@ -4993,7 +5049,7 @@
         if(i !== drag.index && e.clientY > r.top + r.height/2) t++;
       });
       drag.target = t;
-      const cards = [...groupsEl.children].filter((c,i)=>i !== drag.index);
+      const cards = [...groupsEl.querySelectorAll(".group")].filter((c,i)=>i !== drag.index);
       cards.forEach(c=>c.classList.remove("drop-before","drop-after"));
       if(cards.length){
         if(t < cards.length) cards[t].classList.add("drop-before");
@@ -5043,7 +5099,28 @@
       leadEl.classList.toggle("na", running && Transport.isSolo());
       VideoView.updateLock();
 
-      st.groups.forEach((g, gi)=> groupsEl.appendChild(GroupView.card(g, gi)));
+      st.sections.forEach((section,si)=>{
+        const header=document.createElement("div"); header.className="section-header";
+        const name=document.createElement("input");name.type="text";name.value=section.name;name.disabled=running;
+        name.setAttribute("aria-label","区間名");name.addEventListener("change",()=>SequenceService.renameSection(section.id,name.value));
+        const actions=document.createElement("div");actions.className="section-actions";
+        const action=(text,fn,disabled=running)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.disabled=disabled;b.addEventListener("click",fn);actions.appendChild(b);};
+        const members=st.groups.filter(g=>g.sectionId===section.id);
+        const playing=(running && Transport.mode()==="section" && members.some(g=>g.id===Transport.soloId()))
+          || (Transport.armKind()==="section" && members.some(g=>g.id===st.activeId));
+        const play=loop=>{
+          if(Transport.running() || Transport.armKind()){Transport.stop(false);if(playing)return;}
+          SequenceService.setActive(members[0].id);Transport.start("section",{loop});
+        };
+        action(playing ? "停止" : "区間再生",()=>play(false),!members.length || (running && !playing));
+        action("∞ 区間無限再生",()=>play(true),!members.length || (running && !playing));
+        action("＋ リズムグループ",()=>SequenceService.addGroup(section.id));
+        action("↑",()=>SequenceService.moveSection(section.id,-1),running || si===0);
+        action("↓",()=>SequenceService.moveSection(section.id,1),running || si===st.sections.length-1);
+        action("区間を削除",()=>SequenceService.removeSection(section.id),running || st.sections.length===1);
+        header.append(name,actions);groupsEl.appendChild(header);
+        members.forEach(g=>groupsEl.appendChild(GroupView.card(g,st.groups.indexOf(g))));
+      });
 
       if(focusHandleId){
         const el = groupsEl.querySelector('[data-id="'+focusHandleId+'"] .handle');
@@ -5102,7 +5179,8 @@
         if(!typing){ HistoryService.commit(); typing = true; }   // 連続入力は1手にまとめる
         SequenceService.setName(e.target.value);
       });
-      addGroupBtn.addEventListener("click", ()=>SequenceService.addGroup());
+      addGroupBtn.textContent="＋ 区間を追加（Aメロ・Bメロなど）";
+      addGroupBtn.addEventListener("click",()=>SequenceService.addSection());
       undoBtn.addEventListener("click", ()=>HistoryService.undo());
       redoBtn.addEventListener("click", ()=>HistoryService.redo());
     }
@@ -5450,25 +5528,24 @@
       return {running:false, g, bar:0, rep:0};
     }
     function buildTimeline(){
-      const groups = state().groups;
-      const key = groups.map(g=>g.id+":"+g.name+":"+g.reps+":"+g.pattern.rhythms.length).join("|");
-      if(key === lastTLKey) return;
-      lastTLKey = key;
-      el.timeline.innerHTML = "";
-      groups.forEach(g=>{
-        const seg=document.createElement("div");
-        seg.className="fs-seg"; seg.dataset.id=g.id;
-        seg.style.flexGrow = Math.max(1, g.pattern.rhythms.length * g.reps);
-        const fill=document.createElement("div"); fill.className="fs-fill";
-        const lbl=document.createElement("div"); lbl.className="fs-lbl"; lbl.textContent=g.name;
-        seg.appendChild(fill); seg.appendChild(lbl);
-        el.timeline.appendChild(seg);
+      const st=state();
+      const key=JSON.stringify([st.sections,st.groups.map(g=>[g.id,g.sectionId,g.reps,g.pattern.rhythms.length])]);
+      if(key===lastTLKey)return;
+      lastTLKey=key;el.timeline.innerHTML="";
+      st.sections.forEach(section=>{
+        const members=st.groups.filter(g=>g.sectionId===section.id);
+        const seg=document.createElement("div");seg.className="fs-seg";seg.dataset.sectionId=section.id;
+        if(members.length)seg.dataset.id=members[0].id;
+        seg.style.flexGrow=Math.max(1,Domain.summaryCounts(members).bars);
+        const fill=document.createElement("div");fill.className="fs-fill";
+        const label=document.createElement("div");label.className="fs-lbl";label.textContent=section.name;
+        seg.append(fill,label);el.timeline.appendChild(seg);
       });
     }
     // 帯の構造キー：グループの並び・名前・拍子。これが変わった時だけ帯を作り直す
     function stripKey(){
       return state().groups
-        .map(g=>g.id+":"+g.name+":"+g.pattern.rhythms.map(r=>r.num+"/"+r.den).join(","))
+        .map(g=>g.id+":"+(g.section || "")+":"+g.name+":"+g.pattern.rhythms.map(r=>r.num+"/"+r.den).join(","))
         .join("|");
     }
     // 全グループの拍子を1本の帯に連結（境界にグループ名入りの区切り）。横スクロールで曲全体を辿れる
@@ -5477,28 +5554,25 @@
       if(key === lastStripKey) return;
       lastStripKey = key;
       el.track.innerHTML = "";
-      state().groups.forEach((g,gi)=>{
-        const region = document.createElement("div");
-        region.className = "fs-group-region"; region.dataset.gid = g.id;
-        region.setAttribute("role", "button"); region.tabIndex = 0;
-        region.setAttribute("aria-label", g.name + "の先頭へ移動");
-        el.track.appendChild(region);
-        if(gi > 0){
-          const sep=document.createElement("div");
-          sep.className="fs-gsep";
-          const nm=document.createElement("span");
-          nm.className="fs-gsep-name"; nm.textContent=g.name;
-          sep.appendChild(nm);
-          region.appendChild(sep);
-        }
-        g.pattern.rhythms.forEach((r,i)=>{
-          const t=document.createElement("div");
-          t.className="fs-fbar"; t.dataset.gid=g.id; t.dataset.bi=i;
+      state().sections.forEach(section=>{
+        const members=state().groups.filter(g=>g.sectionId===section.id);
+        if(!members.length)return;
+        const region=document.createElement("div");region.className="fs-group-region";
+        region.dataset.gid=members[0].id;region.dataset.sectionId=section.id;
+        region.setAttribute("role","button");region.tabIndex=0;
+        region.setAttribute("aria-label",section.name+"の先頭へ移動");
+        const sep=document.createElement("div");sep.className="fs-gsep";
+        const label=document.createElement("span");label.className="fs-gsep-name";label.textContent=section.name;
+        sep.appendChild(label);region.appendChild(sep);
+        members.forEach(g=>g.pattern.rhythms.forEach((r,i)=>{
+          const t=document.createElement("div");t.className="fs-fbar";t.dataset.gid=g.id;t.dataset.bi=i;
           t.innerHTML='<div class="fs-fr"><span class="fs-num">'+r.num+'</span><span class="fs-line"></span><span class="fs-den">'+r.den+'</span></div>';
           region.appendChild(t);
-        });
+        }));
+        el.track.appendChild(region);
       });
     }
+
     // 連結した帯の中から、あるグループの指定小節タイルを探す（区切りは飛ばす）
     function findTile(gid, bar){
       return [...el.track.querySelectorAll(".fs-fbar")].find(t=>
@@ -5596,21 +5670,28 @@
       });
       centerCurrent(false, inst);
       // タイムライン：現在セクション＝赤＋進捗フィル／済み＝薄く
+      const sectionIndex=state().sections.findIndex(x=>x.id===ctx.g.sectionId);
       [...el.timeline.children].forEach((seg,i)=>{
-        seg.classList.toggle("cur", i===gi);
-        seg.classList.toggle("done", i<gi);
-        const fill = seg.querySelector(".fs-fill");
-        if(i<gi) fill.style.width="100%";
-        else if(i>gi) fill.style.width="0%";
-        else{
-          const barsLen = ctx.g.pattern.rhythms.length || 1, total = barsLen * ctx.g.reps;
-          const done = (ctx.running ? ctx.rep : 0) * barsLen + bar;
-          fill.style.width = Math.round((done/total)*100) + "%";
+        seg.classList.toggle("cur",i===sectionIndex);seg.classList.toggle("done",i<sectionIndex);
+        const members=groups.filter(g=>g.sectionId===seg.dataset.sectionId);
+        const total=Domain.summaryCounts(members).bars || 1;
+        let done=0;
+        for(const g of members){
+          if(g.id===ctx.g.id){done+=(ctx.running ? ctx.rep : 0)*g.pattern.rhythms.length+bar;break;}
+          done+=g.reps*g.pattern.rhythms.length;
         }
+        seg.querySelector(".fs-fill").style.width=(i<sectionIndex ? 100 : i>sectionIndex ? 0 : Math.round(done/total*100))+"%";
       });
       scrollTimeline(false, inst);   // 現在セクションが ✕ より左に見えるよう追従スクロール
-      // 周回カウンタ
-      el.rep.innerHTML = '<span>'+(ctx.running ? ctx.rep+1 : 1)+'</span><span class="of"> / '+ctx.g.reps+'</span><span class="u">周</span>';
+      // 区間内の小節進捗を表示し、リズムグループの周回は表示しない。
+      const sectionMembers=groups.filter(g=>g.sectionId===ctx.g.sectionId);
+      const totalBars=Domain.summaryCounts(sectionMembers).bars;
+      let currentBar=1;
+      for(const g of sectionMembers){
+        if(g.id===ctx.g.id){currentBar+=(ctx.running ? ctx.rep : 0)*g.pattern.rhythms.length+bar;break;}
+        currentBar+=g.reps*g.pattern.rhythms.length;
+      }
+      el.rep.textContent=currentBar+" / "+totalBars+" 小節";
       // 停止中プレビューは pulse も自前で描く（再生中は Transport の描画フックが担当）
       if(!ctx.running){
         const b = ctx.g.pattern.rhythms[bar] || ctx.g.pattern.rhythms[0];
@@ -5697,10 +5778,13 @@
       el.tapL.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(-1); });   // 左半分タップ
       el.tapR.addEventListener("pointerdown", e=>{ e.preventDefault(); seek(1); });    // 右半分タップ
       el.play.addEventListener("pointerdown", e=>{ e.preventDefault(); center(); });
-      // タイムラインのグループをタップして、そのグループから再生（委譲：再描画でセグメントが作り直されるため）
+      // 区間見出しは選択・移動のみ。再生は中央の再生ボタンで開始する。
       el.timeline.addEventListener("click", e=>{
         const seg = e.target.closest(".fs-seg");
-        if(seg && seg.dataset.id) playGroup(seg.dataset.id);
+        if(!seg || !seg.dataset.id) return;
+        if(Transport.running() || Transport.armKind() || VideoPadService.isPaused() || VideoPadService.isBusy()) Transport.stop(false);
+        userBrowseUntil=0;tlBrowseUntil=0;instantNext=true;
+        SequenceService.setActive(seg.dataset.id);sync();
       });
       // ダイアログ（earphone delay）が開いていれば Esc はそちらを閉じるだけにする
       document.addEventListener("keydown", e=>{ if(e.key === "Escape" && opened && !document.querySelector("dialog[open]")) close(); });

@@ -4,8 +4,14 @@ kind: metronome.sequence
 name: "offgrid"
 tempo: 120
 
+sections:
+  - id: section-1
+    name: ずれ
+
 groups:
-  - name: ずれ
+  - name: ずれ・リズム1
+    section: ずれ
+    sectionId: section-1
     repeat: 2
     pattern: [4/4]
     drums:

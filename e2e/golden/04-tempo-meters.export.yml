@@ -4,8 +4,18 @@ kind: metronome.sequence
 name: tempo and meters
 tempo: 100
 
+sections:
+  - id: section-1
+    name: "7拍子"
+  - id: section-2
+    name: 加速
+  - id: section-3
+    name: "16分の分母"
+
 groups:
-  - name: "7拍子"
+  - name: "7拍子・リズム1"
+    section: "7拍子"
+    sectionId: section-1
     repeat: 3
     bpm: 140
     pattern: [7/8]
@@ -15,7 +25,9 @@ groups:
           hh_open: [6, 13]
           snare: [2, 5, 9, 12]
           kick: [0, 4, 7, 11]
-  - name: 加速
+  - name: 加速・リズム1
+    section: 加速
+    sectionId: section-2
     repeat: 4
     toBpm: 160
     pattern: [5/4, 6/8]
@@ -25,7 +37,9 @@ groups:
           effect: [10.5]
           rim: [1, 2, 4, 6, 7, 9, 10]
           kick: [0, 3, 5, 8]
-  - name: "16分の分母"
+  - name: "16分の分母・リズム1"
+    section: "16分の分母"
+    sectionId: section-3
     repeat: 2
     pattern: [7/16]
     drums:

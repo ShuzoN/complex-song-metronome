@@ -33,7 +33,7 @@ test.describe("編集対象", () => {
     await expect(page.locator("#groups > .group")).toHaveCount(2);
     await app.openDrums();
     await expect(page.locator("#drGroups .dr-chip[data-gid]")).toHaveCount(2);
-    expect(await app.currentGroupName()).not.toBe("イントロ");
+    expect(await app.currentGroupName()).not.toBe("イントロ・リズム1");
   });
 
   test("ドラム画面でグループを追加して取り消すと、残っているグループへ戻る", async ({app, page}) => {
@@ -41,10 +41,10 @@ test.describe("編集対象", () => {
     await app.openDrums();
     await page.click("#drGroupAdd");
     await expect(page.locator("#drGroups .dr-chip[data-gid]")).toHaveCount(2);
-    expect(await app.currentGroupName()).not.toBe("Aメロ");
+    expect(await app.currentGroupName()).not.toBe("Aメロ・リズム1");
     await app.click("drUndo");
     await expect(page.locator("#drGroups .dr-chip[data-gid]")).toHaveCount(1);
-    expect(await app.currentGroupName()).toBe("Aメロ");
+    expect(await app.currentGroupName()).toBe("Aメロ・リズム1");
   });
 });
 
