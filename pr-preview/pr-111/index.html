@@ -2962,6 +2962,21 @@
         const id = s.groups[from].id;
         Store.apply(st => { const destination=st.groups[to].sectionId; const [g] = st.groups.splice(from,1); g.sectionId=destination; st.groups.splice(to,0,g); Object.assign(st,Domain.arrangeSections(st.groups,st.sections)); }, {render:true, focusHandle:id});
       },
+      transferGroup(id,sectionId,index){
+        const s=Store.getState(),g=s.groups.find(x=>x.id===id);
+        if(Transport.running() || Transport.armKind() || !g || !s.sections.some(x=>x.id===sectionId))return;
+        const members=s.groups.filter(x=>x.sectionId===sectionId && x.id!==id);
+        if(!Number.isInteger(index) || index<0 || index>members.length)return;
+        const oldIndex=s.groups.filter(x=>x.sectionId===sectionId).findIndex(x=>x.id===id);
+        if(g.sectionId===sectionId && oldIndex===index)return;
+        HistoryService.commit();
+        Store.apply(st=>{
+          st.groups=st.groups.filter(x=>x.id!==id);g.sectionId=sectionId;
+          const before=members[index],after=members[members.length-1];
+          const at=before ? st.groups.indexOf(before) : after ? st.groups.indexOf(after)+1 : st.groups.length;
+          st.groups.splice(at,0,g);Object.assign(st,Domain.arrangeSections(st.groups,st.sections));
+        },{render:true,idle:true,focusHandle:id});
+      },
       toggleActive(id){
         Store.apply(s => { s.activeId = (s.activeId === id) ? null : id; }, {render:true});
       },
@@ -5236,91 +5251,68 @@
 
   /* ---------- SequenceView（シーケンス：グループ一覧・サマリー・名前・履歴・並び替え） ---------- */
   const SequenceView = (() => {
-    /* ドラッグ並び替え */
-    let drag = null;
-    function startDrag(e, index, card){
-      if(Transport.running() || state().groups.length < 2) return;
-      e.preventDefault();
-      const cards = [...groupsEl.querySelectorAll(".group")];
-      drag = {
-        index, card, target:index, startY:e.clientY,
-        rects: cards.map(c=>c.getBoundingClientRect()),
-        pid: e.pointerId
-      };
-      e.currentTarget.setPointerCapture(e.pointerId);
-      card.classList.add("dragging");
-      e.currentTarget.addEventListener("pointermove", onDragMove);
-      e.currentTarget.addEventListener("pointerup", endDrag);
-      e.currentTarget.addEventListener("pointercancel", endDrag);
-    }
-    function onDragMove(e){
-      if(!drag) return;
-      drag.card.style.transform = "translateY(" + (e.clientY - drag.startY) + "px)";
-      let t = 0;
-      drag.rects.forEach((r,i)=>{
-        if(i !== drag.index && e.clientY > r.top + r.height/2) t++;
-      });
-      drag.target = t;
-      const cards = [...groupsEl.querySelectorAll(".group")].filter((c,i)=>i !== drag.index);
-      cards.forEach(c=>c.classList.remove("drop-before","drop-after"));
-      if(cards.length){
-        if(t < cards.length) cards[t].classList.add("drop-before");
-        else cards[cards.length-1].classList.add("drop-after");
-      }
-    }
-    function endDrag(e){
-      if(!drag) return;
-      const el = e.currentTarget;
-      el.removeEventListener("pointermove", onDragMove);
-      el.removeEventListener("pointerup", endDrag);
-      el.removeEventListener("pointercancel", endDrag);
-      drag.card.style.transform = "";
-      drag.card.classList.remove("dragging");
-      const from = drag.index, to = drag.target;
-      drag = null;
-      SequenceService.moveGroup(from, to);
-      render();
-    }
-
-    function startSectionDrag(e,section,region){
-      if(e.button!==0 || Transport.running() || Transport.armKind() || state().sections.length<2) return;
+    /* 移動先はカード全体の高さではなく見出しの位置で判定する。
+       ドロップ直前にも再計算し、スクロールや最後のpointermoveを反映する。 */
+    function orderedDrag(e,node,resolve,commit,dragClass){
+      if(e.button!==0 || Transport.running() || Transport.armKind())return;
       e.preventDefault();e.stopPropagation();
-      const handle=e.currentTarget, content=groupsEl.closest(".content");
-      const others=[...groupsEl.querySelectorAll(".section-region")].filter(el=>el!==region);
-      let y=e.clientY, target=state().sections.findIndex(s=>s.id===section.id), frame;
-      const clear=()=>others.forEach(el=>el.classList.remove("section-drop-before","section-drop-after"));
+      const handle=e.currentTarget,content=groupsEl.closest(".content");
+      let y=e.clientY,moved=false,frame;
+      const clear=()=>groupsEl.querySelectorAll(".drop-before,.drop-after,.section-drop-before,.section-drop-after").forEach(el=>el.classList.remove("drop-before","drop-after","section-drop-before","section-drop-after"));
       function update(){
-        if(!region.isConnected || Transport.running() || Transport.armKind()){finish(false);return;}
-        const bounds=content.getBoundingClientRect();
-        const delta=y<bounds.top+40 ? -12 : y>bounds.bottom-40 ? 12 : 0;
-        if(delta)content.scrollTop+=delta;
-        target=others.filter(el=>{const r=el.getBoundingClientRect();return y>r.top+r.height/2;}).length;
-        clear();
-        if(target<others.length)others[target].classList.add("section-drop-before");
-        else others[others.length-1].classList.add("section-drop-after");
+        if(!node.isConnected || Transport.running() || Transport.armKind()){finish(false);return;}
+        if(moved){
+          const bounds=content.getBoundingClientRect();
+          if(y<bounds.top+40)content.scrollTop-=12;
+          else if(y>bounds.bottom-40)content.scrollTop+=12;
+          clear();const target=resolve(y);if(target)target.marker.classList.add(target.className);
+        }
         frame=requestAnimationFrame(update);
       }
-      function move(event){y=event.clientY;}
-      function up(){finish(true);}
+      function move(event){y=event.clientY;if(Math.abs(y-e.clientY)>4)moved=true;}
+      function up(event){y=event.clientY;finish(true);}
       function cancel(){finish(false);}
       function key(event){if(event.key==="Escape"){event.preventDefault();finish(false);}}
-      function finish(commit){
-        cancelAnimationFrame(frame);clear();region.classList.remove("section-dragging");
+      function finish(save){
+        cancelAnimationFrame(frame);clear();node.classList.remove(dragClass);
         handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",up);
         handle.removeEventListener("pointercancel",cancel);handle.removeEventListener("lostpointercapture",cancel);
         document.removeEventListener("keydown",key);
         if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId);
-        if(commit){
-          SequenceService.reorderSection(section.id,target);
-          const next=[...groupsEl.querySelectorAll(".section-region")].find(el=>el.dataset.sectionId===section.id);
-          if(next)next.querySelector(".section-handle").focus({preventScroll:true});
+        if(save && moved && node.isConnected && !Transport.running() && !Transport.armKind()){
+          const target=resolve(y);if(target)commit(target);
         }
       }
-      handle.setPointerCapture(e.pointerId);region.classList.add("section-dragging");
+      handle.setPointerCapture(e.pointerId);node.classList.add(dragClass);
       handle.addEventListener("pointermove",move);handle.addEventListener("pointerup",up);
       handle.addEventListener("pointercancel",cancel);handle.addEventListener("lostpointercapture",cancel);
-      document.addEventListener("keydown",key);
-      frame=requestAnimationFrame(update);
+      document.addEventListener("keydown",key);frame=requestAnimationFrame(update);
+    }
+    function startDrag(e,index,card){
+      const id=card.dataset.id;
+      orderedDrag(e,card,y=>{
+        const regions=[...groupsEl.querySelectorAll(".section-region")];
+        const region=regions.reduce((best,el)=>{
+          const r=el.getBoundingClientRect(),distance=Math.max(r.top-y,y-r.bottom,0);
+          return !best || distance<best.distance ? {el,distance} : best;
+        },null).el;
+        const cards=[...region.querySelectorAll(".group")].filter(el=>el!==card);
+        const index=cards.filter(el=>{const r=el.querySelector(".g-head").getBoundingClientRect();return y>r.top+r.height/2;}).length;
+        return {sectionId:region.dataset.sectionId,index,marker:cards[index] || cards[cards.length-1] || region,
+          className:cards.length ? (index<cards.length ? "drop-before" : "drop-after") : "section-drop-after"};
+      },target=>SequenceService.transferGroup(id,target.sectionId,target.index),"dragging");
+    }
+    function startSectionDrag(e,section,region){
+      if(state().sections.length<2)return;
+      orderedDrag(e,region,y=>{
+        const others=[...groupsEl.querySelectorAll(".section-region")].filter(el=>el!==region);
+        const index=others.filter(el=>{const r=el.querySelector(".section-header").getBoundingClientRect();return y>r.top+r.height/2;}).length;
+        return {index,marker:others[index] || others[others.length-1],className:index<others.length ? "section-drop-before" : "section-drop-after"};
+      },target=>{
+        SequenceService.reorderSection(section.id,target.index);
+        const next=[...groupsEl.querySelectorAll(".section-region")].find(el=>el.dataset.sectionId===section.id);
+        if(next)next.querySelector(".section-handle").focus({preventScroll:true});
+      },"section-dragging");
     }
 
     function updateSectionSelection(){
