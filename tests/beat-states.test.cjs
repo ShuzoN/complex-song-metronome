@@ -8,7 +8,7 @@ function load(names = ['Domain', 'Yaml', 'SequenceMapper', 'PatternService', 'So
   const context = vm.createContext({});
   // Domain.makeGroup がドラムの打点を正規化するため、DrumDomain は常に先に読む
   if (!names.includes('DrumDomain')) names = ['DrumDomain', ...names];
-  for (const name of names) {
+  for (const name of [...new Set(["SettingsStorage", ...names])]) {
     const start = html.indexOf(`  const ${name} = (() => {`);
     assert.ok(start >= 0, `${name} exists`);
     const end = html.indexOf('\n  })();', start) + '\n  })();'.length;

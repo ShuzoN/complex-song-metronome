@@ -117,3 +117,34 @@ test('deleting the last song resets to the add-song defaults and undo replaces t
   await expect(page.getByLabel('直接入力',{exact:true})).toHaveValue('179');
   await expect(page.getByLabel('区間名',{exact:true})).toHaveCount(2);
 });
+
+test('a saved single song keeps its name, BPM, sections and clean state after reload',async({app,page})=>{
+  await page.getByLabel('曲名',{exact:true}).fill('保存済みの1曲');
+  await page.getByLabel('曲名',{exact:true}).press('Tab');
+  await page.getByLabel('直接入力',{exact:true}).fill('179');
+  await page.getByLabel('直接入力',{exact:true}).press('Tab');
+  await page.getByLabel('区間名',{exact:true}).fill('Aメロ');
+  await page.getByLabel('区間名',{exact:true}).press('Tab');
+  await app.exportDoc();
+  await expect(page.locator('#saveBtn')).not.toHaveClass(/unsaved/);
+  await page.reload();
+  await expect(page.getByLabel('曲名',{exact:true})).toHaveValue('保存済みの1曲');
+  await expect(page.getByLabel('直接入力',{exact:true})).toHaveValue('179');
+  await expect(page.getByLabel('区間名',{exact:true})).toHaveValue('Aメロ');
+  await expect(page.locator('#saveBtn')).not.toHaveClass(/unsaved/);
+});
+
+test('an imported single song remains available after reload',async({app,page})=>{
+  await app.loadFixture('02-basic-beat');
+  const before=await app.exportDoc();
+  await page.reload();
+  await expect(page.getByLabel('曲名',{exact:true})).toHaveValue(before.name);
+  await expect(page.getByLabel('直接入力',{exact:true})).toHaveValue(String(before.tempo));
+  expect(await app.exportDoc()).toEqual(before);
+});
+
+test('reload immediately after an edit flushes the latest song data',async({app,page})=>{
+  await page.getByLabel('曲名',{exact:true}).fill('更新直前の曲');
+  await page.reload();
+  await expect(page.getByLabel('曲名',{exact:true})).toHaveValue('更新直前の曲');
+});
