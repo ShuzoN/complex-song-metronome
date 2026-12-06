@@ -42,13 +42,15 @@
   }
 
   /* header */
-  .head{display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--ink)}
+  .head{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:14px 18px;border-bottom:1px solid var(--ink)}
+  .head-settings{display:grid;grid-template-columns:1.25fr .8fr 1.2fr;gap:8px;min-width:0}
   .wordmark{font-family:var(--mono);font-size:11px;letter-spacing:.22em;text-transform:uppercase}
   /* earphone delay（イヤホン遅延の補正）。ヘッダーと全画面右下のボタンから同じダイアログを開く */
-  .lat-open{margin:0 auto 0 10px;height:26px;padding:0 8px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none;
-    font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--ink);background:var(--panel);
-    border:1px solid var(--ink);border-radius:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
-  .lat-open .lat-open-val{color:var(--brass);font-variant-numeric:tabular-nums}
+  .lat-open{margin:0;min-width:0;height:54px;padding:7px 4px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;white-space:nowrap;
+    font-family:var(--mono);font-size:10px;letter-spacing:.02em;color:var(--dim);background:transparent;
+    border:1px solid var(--rule);border-radius:4px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .lat-open .lat-open-val{color:var(--brass);font-size:12px;font-variant-numeric:tabular-nums}
+  .lat-open:hover{background:rgba(142,113,50,.06);border-color:var(--brass)}
   .lat-open:active{transform:translateY(1px)}
   @media (max-width:380px){.head{padding:12px 14px}.wordmark{letter-spacing:.14em}.lat-open{letter-spacing:.02em}}
   .lat-dialog{margin:auto;width:min(360px,calc(100vw - 32px));padding:0;border:1px solid var(--ink);border-radius:0;
@@ -550,7 +552,11 @@
   @media (orientation:portrait){ .fs-overlay .fs-rotate{display:flex} }
   @media (prefers-reduced-motion:reduce){.fs-beat,.fs-ctl,.fs-fbar,.fs-track,.fs-flash,.fs-fill{transition:none}}
   /* ミュートでも拍の進行は表示する。破線と斜線で発音する拍と区別する。 */
-  [data-standard-click][aria-pressed="true"]{color:var(--signal);border-color:var(--signal);background:var(--panel)}
+  [data-standard-click-val]{display:inline-flex;align-items:center;gap:5px;font-size:10px;line-height:14px;color:var(--dim)}
+  [data-standard-click-val]::before{content:"";display:block;width:22px;height:12px;border-radius:8px;background:radial-gradient(circle at 6px 6px,var(--panel) 4px,transparent 4.5px),var(--dim)}
+  [data-standard-click][aria-pressed="true"]{color:var(--signal);border-color:var(--signal)}
+  [data-standard-click][aria-pressed="true"] [data-standard-click-val]{color:var(--signal)}
+  [data-standard-click][aria-pressed="true"] [data-standard-click-val]::before{background:radial-gradient(circle at 16px 6px,var(--panel) 4px,transparent 4.5px),var(--signal)}
   .pdot.muted,.beat.muted,.fs-beat.muted{border-style:dashed;box-shadow:none;text-decoration:line-through;opacity:.5}
 
   /* ===== ドラム入力（別モード）。リズムグループの拍子・くり返し・BPM に乗せてドラムの打点を置く全画面ビュー。
@@ -773,9 +779,11 @@
   <div class="content">
   <div class="head">
     <div class="wordmark">Metronome</div>
+    <div class="head-settings">
     <button class="lat-open" type="button" data-lat-open aria-haspopup="dialog">earphone delay <span class="lat-open-val" data-lat-val>±0ms</span></button>
     <button class="lat-open" type="button" id="speedOpen" data-speed-open aria-haspopup="dialog">speed <span class="lat-open-val" id="speedOpenVal" data-speed-val>100%</span></button>
     <button class="lat-open" type="button" data-standard-click aria-pressed="false" title="オンの間は各拍子の1拍目を強調音、残りを通常音で再生します。元の拍設定は保持されます。">標準クリック <span data-standard-click-val>OFF</span></button>
+    </div>
     <span id="statusText" hidden>停止中</span>
   </div>
 
