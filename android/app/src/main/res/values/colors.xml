@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- index.html の配色（sage / panel / ink）に合わせる -->
+    <color name="sage">#A9B0A2</color>
+    <color name="ink">#191C18</color>
+    <color name="signal">#C4362A</color>
+</resources>

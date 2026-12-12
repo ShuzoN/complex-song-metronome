@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">変拍子メトロノーム</string>
+    <string name="save_failed">保存できませんでした</string>
+    <string name="open_failed">ファイルを開けませんでした</string>
+    <string name="webview_outdated">Android System WebView が古いため、保存と全画面表示が使えません。Google Play で更新してください。</string>
+</resources>

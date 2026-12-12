@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- メトロノーム（台形の本体・振り子・おもり）。108dp の中央 72dp（安全域 66dp）に収める -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 本体 -->
+    <path
+        android:fillColor="#F5F4EF"
+        android:strokeColor="#191C18"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:pathData="M47,30 L61,30 L73,79 L35,79 Z" />
+    <!-- 目盛り窓 -->
+    <path
+        android:fillColor="#191C18"
+        android:pathData="M39,72 L69,72 L70.5,79 L37.5,79 Z" />
+    <!-- 振り子 -->
+    <path
+        android:strokeColor="#C4362A"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M54,72 L62.5,41" />
+    <!-- おもり -->
+    <path
+        android:fillColor="#C4362A"
+        android:pathData="M56.5,47 L63.5,47 L63.5,53 L56.5,53 Z" />
+</vector>
