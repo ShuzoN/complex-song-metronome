@@ -1,12 +1,13 @@
 name: Test
 
-# PR ごと・main への push ごとに、既存の単体テストと E2E／インテグレーションテストを走らせる。
+# PR ごと・main / android-main への push ごとに、既存の単体テストと E2E／インテグレーションテストを走らせる。
 # アプリ本体（index.html）はビルドしない。pnpm はテストの道具（Playwright）を入れるためだけに使う。
+# android-main ブランチでは、Android アプリ（android/）の lint とビルドも行う。
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, android-main]
 
 permissions:
   contents: read
@@ -54,3 +55,30 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Lint and build (debug APK / unsigned release bundle)
+        working-directory: android
+        run: ./gradlew --no-daemon lintDebug assembleDebug bundleRelease
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
