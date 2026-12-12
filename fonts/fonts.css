@@ -1,0 +1,11 @@
+/* アプリに同梱したフォント（外部のフォント配信には接続しない）。ライセンスは fonts/licenses/ */
+@font-face{font-family:'Big Shoulders Display';font-style:normal;font-weight:400;font-display:swap;src:url(BigShouldersDisplay-400.woff2) format('woff2')}
+@font-face{font-family:'Big Shoulders Display';font-style:normal;font-weight:600;font-display:swap;src:url(BigShouldersDisplay-600.woff2) format('woff2')}
+@font-face{font-family:'Big Shoulders Display';font-style:normal;font-weight:700;font-display:swap;src:url(BigShouldersDisplay-700.woff2) format('woff2')}
+@font-face{font-family:'DM Mono';font-style:normal;font-weight:400;font-display:swap;src:url(DMMono-400.woff2) format('woff2')}
+@font-face{font-family:'DM Mono';font-style:normal;font-weight:500;font-display:swap;src:url(DMMono-500.woff2) format('woff2')}
+@font-face{font-family:'Zen Kaku Gothic New';font-style:normal;font-weight:400;font-display:swap;src:url(ZenKakuGothicNew-400.woff2) format('woff2')}
+@font-face{font-family:'Zen Kaku Gothic New';font-style:normal;font-weight:500;font-display:swap;src:url(ZenKakuGothicNew-500.woff2) format('woff2')}
+@font-face{font-family:'Zen Kaku Gothic New';font-style:normal;font-weight:700;font-display:swap;src:url(ZenKakuGothicNew-700.woff2) format('woff2')}
+/* Material Symbols Rounded（Apache License 2.0）。使うアイコン（fullscreen, play_arrow, stop）だけに絞ったもの */
+@font-face{font-family:'Material Symbols Rounded';font-style:normal;font-weight:400;font-display:block;src:url(MaterialSymbolsRounded-subset.woff2) format('woff2')}
