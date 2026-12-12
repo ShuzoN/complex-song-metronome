@@ -104,6 +104,7 @@ Play App Signing（Play Console の既定）を使えば、アプリの署名鍵
   > ・曲をファイル（YAML）に保存・読み込み
   > 広告なし・アカウント不要・インターネット接続なしで動きます。
 - アプリのアイコン（512×512）：`store/icon-512.png`
+  （元画像は `store/icon-source.jpg`。ランチャー用は `app/src/main/res/mipmap-*/ic_launcher_foreground.png` で、元画像のクリーム色のパネルを角丸の内側で切り出し、円形マスクでも拍子記号が欠けない大きさに縮めたもの。テーマアイコン（モノクロ）は `drawable/ic_launcher_monochrome.xml` のメトロノーム線画）
 - フィーチャー グラフィック（1024×500）：`store/feature-graphic-1024x500.png`
 - スクリーンショット：実機で撮る（スマホ 2 枚以上。メイン画面・グループを開いた画面・練習モード など）
 - カテゴリ：音楽＆オーディオ

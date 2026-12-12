@@ -3,5 +3,7 @@
     <!-- index.html の配色（sage / panel / ink）に合わせる -->
     <color name="sage">#A9B0A2</color>
     <color name="ink">#191C18</color>
+    <!-- ランチャーアイコンの背景（アイコン画像のクリーム色） -->
+    <color name="ic_launcher_background">#F1EBE0</color>
     <color name="signal">#C4362A</color>
 </resources>
