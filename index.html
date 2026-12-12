@@ -1715,7 +1715,7 @@
        Yaml         … このスキーマ用の最小エンコーダ／パーサ（純粋）
        SoundGateway … AudioContext のライフサイクルとクリック音合成
        ClockGateway … タイミング源（AudioContext 時刻・setInterval・rAF・背面判定）
-       FileGateway  … 保存／読込（File System Access API と Blob/input フォールバック）
+       FileGateway  … 保存／読込（File System Access API と Blob/input フォールバック。Android ではネイティブの保存ダイアログ）
      ======================================================================== */
 
   /* ---------- Yaml（純粋：このスキーマ用の最小エンコーダ／パーサ。DOM もアプリ状態も参照しない） ----------
@@ -2059,13 +2059,47 @@
     frame(fn){ return requestAnimationFrame(fn); }
   };
 
+  /* ---------- AndroidBridge（Android アプリの WebView で開いたときだけ有効になるネイティブとの口） ----------
+     アプリ側（MainActivity）が WebViewCompat.addWebMessageListener で window.AndroidApp を差し込む。
+     やり取りは JSON 文字列のメッセージだけ。ブラウザで開いたときは available=false で、何もしない。
+       ページ → アプリ：ready / saveFile {id, name, text} / practice {open} / keepScreenOn {on} / backDone {id, handled}
+       アプリ → ページ：result {id, ok, cancelled, name} / back {id} / pause */
+  const AndroidBridge = (() => {
+    const port = (typeof window !== "undefined") ? window.AndroidApp : null;
+    const available = !!(port && typeof port.postMessage === "function");
+    const listeners = {}, waiting = new Map();
+    let seq = 0;
+    function send(msg){ if(available) port.postMessage(JSON.stringify(msg)); }
+    // 返事（result）を待つ要求。id で対応づける
+    function request(msg){
+      return new Promise(resolve => { const id = ++seq; waiting.set(id, resolve); send(Object.assign({id}, msg)); });
+    }
+    if(available){
+      port.onmessage = ev => {
+        let m; try{ m = JSON.parse(ev.data); }catch(_){ return; }
+        if(!m || typeof m.type !== "string") return;
+        if(m.type === "result"){ const w = waiting.get(m.id); if(w){ waiting.delete(m.id); w(m); } return; }
+        for(const fn of (listeners[m.type] || [])) fn(m);
+      };
+      send({type:"ready"});   // アプリはこの返事の口を使って back / pause を送ってくる
+    }
+    return { available, send, request, on(type, fn){ (listeners[type] = listeners[type] || []).push(fn); } };
+  })();
+
   /* ---------- FileGateway（保存／読込のブラウザ境界。文字列とやり取りし、DOM メッセージは呼ばない） ---------- */
   const FileGateway = (() => {
     const canSavePicker = typeof window.showSaveFilePicker === "function";
     const canOpenPicker = typeof window.showOpenFilePicker === "function";
     const FILE_TYPES = [{description:"メトロノーム シーケンス", accept:{"text/yaml":[".yml",".yaml"]}}];
-    // 保存：ダイアログ→（不可／失敗なら）Blob ダウンロード。{name,via} / {cancelled} を返し、書けなければ例外
+    // 保存：ダイアログ→（不可／失敗なら）Blob ダウンロード。{name,via} / {cancelled} を返し、書けなければ例外。
+    // Android アプリでは、アプリの保存ダイアログ（ストレージ アクセス フレームワーク）に任せる
     async function save(name, text){
+      if(AndroidBridge.available){
+        const r = await AndroidBridge.request({type:"saveFile", name, text});
+        if(r.cancelled) return {cancelled: true};
+        if(!r.ok) throw new Error("write-unavailable");
+        return {name: r.name || name, via: "picker"};
+      }
       if(canSavePicker){
         try{
           const handle = await window.showSaveFilePicker({suggestedName:name, types:FILE_TYPES});
@@ -4332,8 +4366,11 @@
       userBrowseUntil = 0; instantNext = true;   // 開いた直後は現在小節へ即時に寄せる
       el.overlay.hidden = false;
       document.body.classList.add("fs-lock");
-      try{ if(el.overlay.requestFullscreen) el.overlay.requestFullscreen().catch(()=>{}); }catch(err){}
-      try{ if(screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(()=>{}); }catch(err){}
+      if(AndroidBridge.available) AndroidBridge.send({type:"practice", open:true});   // 全画面・横向きはアプリ側で切り替える
+      else{
+        try{ if(el.overlay.requestFullscreen) el.overlay.requestFullscreen().catch(()=>{}); }catch(err){}
+        try{ if(screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(()=>{}); }catch(err){}
+      }
       sync();
     }
     function close(){
@@ -4341,8 +4378,11 @@
       opened = false;
       el.overlay.hidden = true;
       document.body.classList.remove("fs-lock");
-      try{ if(document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{}); }catch(err){}
-      try{ if(screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); }catch(err){}
+      if(AndroidBridge.available) AndroidBridge.send({type:"practice", open:false});
+      else{
+        try{ if(document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{}); }catch(err){}
+        try{ if(screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); }catch(err){}
+      }
     }
     function updateEntry(){ if(el.btn) el.btn.hidden = false; }   // 練習モードバーは常時表示
     function bind(){
@@ -4474,7 +4514,7 @@
     syncIdle: () => { TransportView.syncIdle(); FullscreenView.sync(); },
     updateTransport: () => { TransportView.update(); FullscreenView.updatePlay(); },
     status: TransportView.status,
-    setRunning: on => { TransportView.setRunning(on); FullscreenView.updatePlay(); },
+    setRunning: on => { TransportView.setRunning(on); FullscreenView.updatePlay(); AndroidBridge.send({type:"keepScreenOn", on}); },
     startWaiting: TransportView.startWaiting,
     clearWaiting: TransportView.clearWaiting,
     isWaiting: TransportView.isWaiting,
@@ -4538,6 +4578,22 @@
   PlaybarView.update();
   FullscreenView.updateEntry();
   SequenceService.setTempo(120);
+
+  /* ---------- Android アプリとの連携（ブラウザでは何もしない） ----------
+     戻る：開いているダイアログ → 練習モードの順に閉じる。閉じるものが無ければアプリに任せる（アプリを閉じる）。
+     pause：アプリが裏に回ったら再生を止め、下書きを退避する（裏での再生は行わない） */
+  AndroidBridge.on("back", m => {
+    const dialog = document.querySelector("dialog[open]");
+    let handled = true;
+    if(dialog) dialog.close();
+    else if(FullscreenView.isOpen()) FullscreenView.close();
+    else handled = false;
+    AndroidBridge.send({type:"backDone", id:m.id, handled});
+  });
+  AndroidBridge.on("pause", () => {
+    if(Transport.running()) Transport.stop(false);
+    DraftService.persist();
+  });
 
   /* ---------- 下書きの自動退避・復元・離脱警告 ---------- */
   const restoredDraft = DraftService.init({ onDirtyChange: () => SequenceView.applyTitle() });
