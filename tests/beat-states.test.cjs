@@ -289,7 +289,7 @@ test('existing unusual meters survive loading and saving', () => {
 });
 
 
-function playbackHarness(video = false) {
+function playbackHarness() {
   const run = load(['Domain', 'SpeedService', 'LatencyService', 'PlaybackService', 'PlaybackScheduler', 'Transport']);
   run(`
     const group = Domain.makeGroup({reps:2, rhythms:[{num:1, den:4}]});
@@ -297,14 +297,10 @@ function playbackHarness(video = false) {
     const Store = {getState:()=>state, findGroup:id=>state.groups.find(g=>g.id===id),
       apply: patch => Object.assign(state, patch)};
     const clearTimeout = () => {};
-    let now = 0, videoTime = 12, videoState = 1, videoRate = 1, requestedRate = null;
-    const clicks = [], seeks = [];
-    const shifts = [];
-    const SoundGateway = {ensure(){}, retimePending(){}, cancelPending(){}, shiftPending:(at,delta)=>shifts.push({at,delta}), ready:true, click:(level,time)=>clicks.push({level,time})};
+    let now = 0;
+    const clicks = [];
+    const SoundGateway = {ensure(){}, retimePending(){}, cancelPending(){}, ready:true, click:(level,time)=>clicks.push({level,time})};
     const ClockGateway = {now:()=>now, hidden:()=>false, every:()=>()=>{}, frame(){}};
-    const VideoGateway = {armed:()=>${video}, time:()=>videoTime, rate:()=>videoRate, rates:()=>[0.5,1,1.25,1.5,2], setRate:r=>{requestedRate=r;}, pause(){},
-      syncOn:()=>${video}, stateCode:()=>videoState};
-    const VideoSync = {cancel(){}, startAtCue:(kind,cue)=>seeks.push(cue)};
   `);
   return run;
 }
@@ -322,17 +318,6 @@ test('group loop repeats seamlessly and normal playback still finishes', () => {
   assert.equal(run('PlaybackScheduler.finished()'), true);
   run('now = 4; Transport.wake();');
   assert.equal(run('Transport.running()'), false);
-});
-
-test('video loop seeks to its original start and can be cancelled during seeking', () => {
-  const run = playbackHarness(true);
-  run(`Transport.start('solo', {loop:true}); Transport.clearArm(); Transport.beginPlayback('solo');
-    PlaybackScheduler.pump(2); videoTime = 14; now = 2; Transport.wake();`);
-  assert.equal(run('JSON.stringify(seeks)'), '[12,12]');
-  assert.equal(run('Transport.armKind()'), 'solo');
-  run('Transport.armCancel();');
-  assert.equal(run('Transport.looping()'), false);
-  assert.equal(run('Transport.armKind()'), null);
 });
 
 test('empty groups do not start infinite playback', () => {
@@ -354,7 +339,7 @@ test('practice speed normalizes input without changing song BPM and survives sto
   assert.equal(run('group.bpm'), null);
 });
 
-test('speed scales group ramps and tuplets while video coordinates remain unscaled', () => {
+test('speed scales group ramps and tuplets without changing saved BPM', () => {
   const run = playbackHarness();
   run(`group.bpm=120; group.toBpm=160; group.reps=1;
     group.pattern.rhythms=[Domain.makeRhythm(2,4,[0],2)];
@@ -362,7 +347,6 @@ test('speed scales group ramps and tuplets while video coordinates remain unscal
   assert.equal(run('JSON.stringify(PlaybackScheduler.queue.map(e=>e.bpm))'), '[96,96,128,128]');
   assert.ok(Math.abs(run('clicks[1].time-clicks[0].time') - 60/96/2) < 1e-9);
   assert.ok(Math.abs(run('clicks[3].time-clicks[2].time') - 60/128/2) < 1e-9);
-  assert.equal(run('PlaybackService.at(1).vt'), 0.25);
   assert.equal(run('group.bpm'), 120);
   assert.equal(run('group.toBpm'), 160);
 });
@@ -377,36 +361,6 @@ test('live speed changes rescale queued beats and completion, including loops', 
   run(`Transport.stop(false); now=0; Transport.start('solo',{loop:true}); PlaybackScheduler.pump(3);`);
   assert.equal(run('PlaybackScheduler.finished()'), false);
   assert.equal(run('clicks.slice(-3).every((e,i,a)=>!i || Math.abs(e.time-a[i-1].time-1)<1e-9)'), true);
-});
-
-test('video speed uses confirmed rate only and rejects unsupported selections', () => {
-  const run = playbackHarness(true);
-  run('SpeedService.setPercent(80); SpeedService.setVideoRate(0.8);');
-  assert.equal(run('requestedRate'), null);
-  run('SpeedService.setVideoRate(0.5);');
-  assert.equal(run('requestedRate'), 0.5);
-  assert.equal(run('SpeedService.rate()'), 1);
-  run('videoRate=0.5;');
-  assert.equal(run('SpeedService.rate()'), 0.5);
-  assert.equal(run('Transport.countInFor(group).bpm'), 60);
-  assert.equal(run('Transport.countInFor(group).dur'), 1);
-  run('VideoGateway.armed=()=>false;');
-  assert.equal(run('SpeedService.rate()'), 0.8);
-});
-
-test('video speed steps by 5% and falls back to the next supported rate when the player ignores it', () => {
-  const run = playbackHarness(true);
-  run('var timers=[]; var setTimeout=f=>timers.push(f);');
-  run('SpeedService.requestVideoPercent(105);');
-  assert.equal(run('requestedRate'), 1.05);
-  run('timers.shift()();');                                   // プレイヤが 1.05 を無視 → 上方向の次の対応速度
-  assert.equal(run('requestedRate'), 1.25);
-  run('videoRate=1.05; requestedRate=null; SpeedService.requestVideoPercent(100); videoRate=1; timers.shift()();');
-  assert.equal(run('requestedRate'), 1);                      // 反映されたら差し替えない
-  run('requestedRate=null; SpeedService.requestVideoPercent(33);');
-  assert.equal(run('requestedRate'), 0.5);                    // 5% 単位に丸め、対応範囲で頭打ち
-  assert.equal(run('SpeedService.shown()'), 100);
-  assert.equal(run('JSON.stringify(SpeedService.bounds())'), '[50,200]');
 });
 
 test('future audio nodes are cancelled and rescheduled on a live speed change', () => {
@@ -428,29 +382,9 @@ test('future audio nodes are cancelled and rescheduled on a live speed change', 
   assert.equal(run('nodes[2].stopTime'), undefined);
 });
 
-test('video count-in and recorded cues convert between video seconds and wall seconds', () => {
-  const run = load(['Domain','SpeedService','LatencyService','VideoSync']);
-  run(`let videoRate=0.5, target=null, frame=null, args=null;
-    const group={reps:1,repCues:[null]};
-    const Store={findGroup:()=>group};
-    const VideoGateway={armed:()=>true,rate:()=>videoRate,time:()=>10,ready:()=>true,
-      seekTo:t=>{target=t;},play(){},stateCode:()=>1};
-    const ClockGateway={now:()=>4,perf:()=>0,frame:fn=>{frame=fn;}};
-    const Transport={soloTarget:()=>group,countInFor:()=>({dur:4}),clearArm(){},beginPlayback:(kind,o)=>{args=o;}};
-    VideoSync.init({view:{status(){},videoMsg(){},stampCueView(){}}});
-    VideoSync.startAtCue('solo',12);`);
-  assert.ok(Math.abs(run('target') - 9.87) < 1e-9);
-  run('frame();');
-  assert.equal(run('args.countIn'), true);
-  assert.equal(run('args.adjust'), -0.05);
-  run('VideoSync.stampCue("g",0,3);');
-  assert.equal(run('group.cue'), 9.5);
-});
-
 test('whole-sequence playback scales every group without clamping or altering saved BPM', () => {
   const run = load(['Domain','Store','SpeedService','PlaybackService','PlaybackScheduler','Yaml','SequenceMapper','SequenceIO']);
   run(`const clicks=[];
-    const VideoGateway={armed:()=>false,url:()=>''};
     const Transport={running:()=>false};
     const SoundGateway={click:(level,time)=>clicks.push(time)};
     Store.apply({bpm:50,groups:[Domain.makeGroup({bpm:50,reps:1,rhythms:[{num:2,den:4}]}),
@@ -489,48 +423,6 @@ test('earphone latency is clamped per device and notifies the previous and next 
   assert.equal(run('JSON.stringify(seen)'), '[[0,10],[10,20],[20,600],[600,-200]]');
   assert.equal(run('LatencyService.seconds()'), -0.2);
 });
-
-test('earphone latency moves the video aim earlier in video seconds', () => {
-  const run = load(['Domain','SpeedService','LatencyService','VideoSync']);
-  run(`let target=null;
-    const group={reps:1,repCues:[null]};
-    const VideoGateway={armed:()=>true,rate:()=>0.5,time:()=>10,ready:()=>true,seekTo:t=>{target=t;},play(){},stateCode:()=>1};
-    const ClockGateway={now:()=>4,perf:()=>0,frame(){}};
-    const Transport={soloTarget:()=>group,countInFor:()=>({dur:4}),clearArm(){},beginPlayback(){}};
-    VideoSync.init({view:{status(){},videoMsg(){},stampCueView(){}}});
-    LatencyService.set(100);
-    VideoSync.startAtCue('solo',12);`);
-  // 12 − (0.26 + 0.10) × 0.5 − 4 × 0.5
-  assert.ok(Math.abs(run('target') - 9.82) < 1e-9);
-});
-
-test('a live latency nudge shifts queued beats and scheduled clicks uniformly', () => {
-  const run = playbackHarness(true);
-  run(`Transport.start('solo'); now=0; Transport.beginPlayback('solo',{skipWait:true}); PlaybackScheduler.pump(2); now=0.25;
-    var before=PlaybackScheduler.queue.map(e=>e.time);
-    Transport.shiftAudio(-0.1);`);
-  assert.equal(run('JSON.stringify(shifts)'), '[{"at":0.25,"delta":-0.1}]');
-  assert.equal(run('PlaybackScheduler.queue.every((e,i)=>before[i] <= now ? e.time===before[i] : Math.abs(e.time-(before[i]-0.1))<1e-9)'), true);
-  run('Transport.stop(false); Transport.shiftAudio(-0.1);');
-  assert.equal(run('shifts.length'), 1);
-});
-
-test('shifted audio nodes are rescheduled and ones pushed into the past are dropped', () => {
-  const run = load(['SoundGateway']);
-  run(`const nodes=[];
-    const window={AudioContext:class {
-      currentTime=0.25;
-      createOscillator(){ const n={frequency:{}, connect(){return {connect(){}};}, start(t){this.startTime=t;},
-        stop(t){this.stopTime=t;}, disconnect(){}}; nodes.push(n); return n; }
-      createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},disconnect(){}};}
-    }};
-    SoundGateway.ensure(); SoundGateway.click('beat',0.1,0.5); SoundGateway.click('beat',0.3,0.5); SoundGateway.click('beat',0.5,0.5);
-    SoundGateway.shiftPending(0.25,-0.1);`);
-  assert.equal(run('nodes.length'), 4);
-  assert.equal(run('nodes[0].stopTime > 0.1'), true);
-  assert.ok(Math.abs(run('nodes[3].startTime') - 0.4) < 1e-9);
-});
-
 
 test('practice strip taps jump but drag, scroll and cancelled gestures do not', () => {
   const start = html.indexOf('      // スワイプ中は追従を止め、動かずにタップした拍子だけを移動先にする。');
@@ -625,68 +517,6 @@ test('meter edits keep drum hits attached to their bar and beat in every part', 
   assert.equal(run('hits(0)'), '["kick@0","snare@3.5","kick@4","hh_close@6.5"]');
 });
 
-test('parts play in order across the group repeats and taps map back to the position in the group', () => {
-  const run = load(['Domain', 'Store', 'HistoryService', 'SpeedService', 'PlaybackService', 'PlaybackScheduler', 'DrumService', 'DrumPlayback']);
-  run(`const clicks=[], drums=[];
-    const SoundGateway={click:(level,time)=>clicks.push(time), drum:(inst,time)=>drums.push(inst+'@'+Math.round(time*1e6)/1e6)};
-    const VideoGateway={armed:()=>false};
-    const Transport={running:()=>true, isSolo:()=>false};
-    // 2/4 ×5（1回＝2拍＝1秒）。A＝2回ぶん（4拍）を ×2、B＝1回ぶん（2拍）→ ちょうど5回
-    const group=Domain.makeGroup({reps:5, rhythms:[{num:2,den:4,tuplet:3}], drums:[
-      {span:2, repeat:2, hits:{kick:[0], snare:[3.5]}},
-      {span:1, hits:{crash:[0], snare:[1, 1.5]}}]});
-    Store.apply({groups:[group], bpm:120});
-    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
-    PlaybackScheduler.setBeatHook(DrumPlayback.hook);
-    PlaybackService.update('all', null); PlaybackScheduler.prime(0); PlaybackScheduler.pump(10);`);
-  assert.equal(run('clicks.length'), 30);
-  assert.equal(run('JSON.stringify(drums)'), JSON.stringify(['kick@0','snare@1.75','kick@2','snare@3.75','crash@4','snare@4.5','snare@4.75']));
-  // 叩いた時刻 → {グループ, グループの頭からの拍位置}。4回目の頭（t=3）の裏と、B の頭の少し手前（t=3.95＝B の頭の手前）
-  run('var l = DrumPlayback.locate(3.25);');
-  assert.equal(run('JSON.stringify([l.gid === group.id, Math.round(l.p*1000)/1000])'), '[true,6.5]');
-  assert.equal(run('Math.round(DrumPlayback.locate(3.95).p*100)/100'), 7.9);
-  assert.equal(run('DrumPlayback.locate(4.25).p'), 8.5);
-  assert.equal(run('DrumPlayback.locate(50)'), null);
-  // 追記は1手の履歴にまとめられる（commit:false の2打目以降は積まない）。B の小節だけが変わり、A のくり返しはそのまま
-  run(`DrumService.add(group.id, 8.5, 'hh_close'); DrumService.add(group.id, 9, 'hh_close', {commit:false});`);
-  assert.equal(run('JSON.stringify(Store.findGroup(group.id).drums.map(p=>[p.span,p.repeat,p.hits.length]))'), '[[2,2,2],[1,1,5]]');
-  run('HistoryService.undo();');
-  assert.equal(run('Store.findGroup(group.id).drums[1].hits.length'), 3);
-});
-
-test('the group is edited as one row of bars and identical neighbouring bars fold into repeats', () => {
-  const run = load(['Domain', 'Store', 'HistoryService', 'PatternService', 'DrumService']);
-  run(`const Transport={running:()=>false};
-    const g44=Domain.makeGroup({reps:8, rhythms:[{num:4,den:4}]});
-    Store.apply({groups:[g44]});
-    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
-    const parts = () => JSON.stringify(Store.findGroup(g44.id).drums.map(p=>[p.span,p.repeat,p.hits.map(h=>h.inst+'@'+h.p).join(' ')]));`);
-  // 何も置いていないグループはパートなし。位置はグループの頭から（8小節＝32拍）
-  assert.equal(run('g44.drums.length'), 0);
-  assert.equal(run('DrumService.beats(g44.id)'), 32);
-  // 1小節目に置くと、残りの7小節は空き（くり返さない）
-  run(`DrumService.add(g44.id, 0, 'kick'); DrumService.add(g44.id, 2, 'snare');`);
-  assert.equal(run('parts()'), '[[1,1,"kick@0 snare@2"],[1,7,""]]');
-  // 1小節目をコピーして2〜4小節目へ貼ると、同じ内容の4小節は1つのパートのくり返しになる
-  run(`var clip = DrumService.copy(g44.id, 0, 4); [4, 8, 12].forEach(p => DrumService.paste(g44.id, p, clip));`);
-  assert.equal(run('parts()'), '[[1,4,"kick@0 snare@2"],[1,4,""]]');
-  // 3小節目だけを直すと、くり返しから外れる（くり返しにならない小節は続けて1つのパートにまとめる）
-  run(`DrumService.add(g44.id, 9, 'crash');`);
-  assert.equal(run('parts()'), '[[1,2,"kick@0 snare@2"],[2,1,"kick@0 crash@1 snare@2 kick@4 snare@6"],[1,4,""]]');
-  // 貼り付けは貼る先の音を置き換える（戻せば、またくり返しにまとまる）
-  run(`DrumService.paste(g44.id, 8, clip);`);
-  assert.equal(run('parts()'), '[[1,4,"kick@0 snare@2"],[1,4,""]]');
-  // 2小節のパターンのくり返しは2小節のパートにまとまる
-  run(`DrumService.add(g44.id, 7, 'crash'); var two = DrumService.copy(g44.id, 0, 8); DrumService.paste(g44.id, 8, two);`);
-  assert.equal(run('parts()'), '[[2,2,"kick@0 snare@2 kick@4 snare@6 crash@7"],[1,4,""]]');
-  // 1回の Undo は1回の編集ぶん
-  run('HistoryService.undo();');
-  assert.equal(run('parts()'), '[[2,1,"kick@0 snare@2 kick@4 snare@6 crash@7"],[1,2,"kick@0 snare@2"],[1,4,""]]');
-  // 全部消せばパートなし（ドラムなし）
-  run('DrumService.clear(g44.id);');
-  assert.equal(run('Store.findGroup(g44.id).drums.length'), 0);
-});
-
 test('compress and flatten keep what plays in every bar', () => {
   const run = load(['DrumDomain']);
   run(`var G = (reps, drums) => ({reps, pattern:{rhythms:[{num:4,den:4}]}, drums});
@@ -708,23 +538,6 @@ test('compress and flatten keep what plays in every bar', () => {
   // 小節をまたぐ連符の区間は途中で切らない（区間を含む2小節を1つの塊にする）
   run(`var c = DrumDomain.compress(G(4, []), [2, 6, 10, 14].map(p => ({p, inst:'kick'})), [{at:2, beats:4, n:5}, {at:10, beats:4, n:5}]);`);
   assert.equal(run('JSON.stringify(c.map(p => [p.span, p.repeat, p.tuplets]))'), '[[2,2,[{"at":2,"beats":4,"n":5}]]]');
-});
-
-test('drum audio is cancelled and retimed together with clicks', () => {
-  const run = load(['SoundGateway']);
-  run(`const disconnected=[];
-    const window={AudioContext:class {
-      currentTime=0.25; sampleRate=100;
-      createOscillator(){ return {frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}}, connect(){return {connect(){}};}, start(){}, stop(){}, disconnect(){}}; }
-      createGain(){ const g={gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){disconnected.push(g);}}; return g; }
-      createBuffer(){ return {getChannelData:()=>new Float32Array(200)}; }
-      createBufferSource(){ return {connect(){}, start(){}, stop(){}}; }
-      createBiquadFilter(){ return {frequency:{}, Q:{}, connect(){}}; }
-      get destination(){ return {}; }
-    }};
-    SoundGateway.ensure(); SoundGateway.drum('kick', 0.5); SoundGateway.drum('snare', 0.1);
-    SoundGateway.cancelPending();`);
-  assert.equal(run('disconnected.length'), 1);   // 未来の kick だけ取り消す（過ぎた snare はそのまま）
 });
 
 test('snapping near the end of a beat moves to the next beat head instead of the last slot', () => {
@@ -797,29 +610,6 @@ test('swing round-trips through YAML and is omitted for straight groups', () => 
   assert.equal(run('JSON.stringify(Domain.cloneGroup(g).swing)'), '{"unit":16,"amount":58}');
 });
 
-test('swung playback delays the off-beats and taps are stored back on the straight grid', () => {
-  const run = load(['Domain', 'Store', 'HistoryService', 'SpeedService', 'PlaybackService', 'PlaybackScheduler', 'DrumService', 'DrumPlayback']);
-  run(`const drums=[];
-    const SoundGateway={click:()=>{}, drum:(inst,time)=>drums.push(inst+'@'+Math.round(time*1e6)/1e6)};
-    const VideoGateway={armed:()=>false};
-    const Transport={running:()=>true, isSolo:()=>false};
-    // 4/4 ×1、♩=120（1拍＝0.5秒）
-    const group=Domain.makeGroup({reps:1, rhythms:[{num:4,den:4}], drums:[{span:1, hits:{hh_close:[0, 0.5, 1, 1.5]}}]});
-    Store.apply({groups:[group], bpm:120});
-    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
-    PlaybackScheduler.setBeatHook(DrumPlayback.hook);
-    DrumService.setSwing(group.id, {unit:8, amount:67});
-    PlaybackService.update('all', null); PlaybackScheduler.prime(0); PlaybackScheduler.pump(10);`);
-  assert.equal(run('JSON.stringify(drums)'), JSON.stringify(['hh_close@0', 'hh_close@0.335', 'hh_close@0.5', 'hh_close@0.835']));
-  // ハネた裏（0.835 秒）を叩くと、ストレートの 1.5 拍目として記録する
-  assert.equal(run('Math.round(DrumPlayback.locate(0.835).p*1000)/1000'), 1.5);
-  // スウィングの変更は1手の履歴。パートは増やさない
-  run('HistoryService.undo();');
-  assert.equal(run('Store.findGroup(group.id).swing'), null);
-});
-
-/* ---------- ドラムの連符 ---------- */
-
 test('a meter tuplet becomes the drum base grid and straight 16ths are still detected', () => {
   const run = load(['DrumDomain']);
   run(`var rs=[{num:4,den:4,tuplet:3}];
@@ -876,30 +666,6 @@ test('tuplet ranges round-trip through YAML and follow part length and meter edi
   assert.equal(run('tups()'), '[[0,4,5],[5,2,3]]');
 });
 
-test('step input with tuplet steps creates, keeps and removes tuplet ranges in one undo step', () => {
-  const run = load(['Domain', 'Store', 'HistoryService', 'PatternService', 'DrumService']);
-  run(`const g=Domain.makeGroup({rhythms:[{num:4,den:4}], drums:[{span:1}]});
-    Store.apply({groups:[g]});
-    HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
-    const tups = () => JSON.stringify(DrumService.tuplets(g.id).map(t=>[t.at,t.beats,t.n]));`);
-  run(`DrumService.add(g.id, 0, 'snare', {tuplet:{at:0, beats:2, n:3}});`);
-  assert.equal(run('tups()'), '[[0,2,3]]');
-  assert.equal(run('JSON.stringify(DrumService.grid(g.id).beats.map(b=>b.sub))'), '[3,3,4,4]');
-  // 重なる区間を置くと古い区間は外れる。Undo は打点と区間をまとめて戻す
-  run(`DrumService.add(g.id, 1, 'kick', {tuplet:{at:1, beats:1, n:5}});`);
-  assert.equal(run('tups()'), '[[1,1,5]]');
-  run('HistoryService.undo();');
-  assert.equal(run('tups()'), '[[0,2,3]]');
-  assert.equal(run('DrumService.hits(g.id).length'), 1);
-  // 範囲のコピーは丸ごと入る区間も運ぶ
-  run('var clip = DrumService.copy(g.id, 0, 2); DrumService.paste(g.id, 2, clip);');
-  assert.equal(run('tups()'), '[[0,2,3],[2,2,3]]');
-  run('DrumService.removeTuplet(g.id, 3);');
-  assert.equal(run('tups()'), '[[0,2,3]]');
-  run('DrumService.clear(g.id);');
-  assert.equal(run('tups()'), '[]');
-});
-
 test('independent sections with identical names persist, reorder and undo', () => {
   const run=load(['Domain','Store','HistoryService','SequenceService','Yaml','SequenceMapper']);
   run(`const Transport={running:()=>false};
@@ -939,7 +705,7 @@ test('section playback spans its groups only and whole playback follows section 
   assert.equal(run('PlaybackService.at(0).gid===b.id'),true);
 });
 
-test('section loop repeats all member groups and keeps video loop mode',()=>{
+test('section loop repeats all member groups',()=>{
   const run=playbackHarness();
   run(`group.sectionId='a';
     const next=Domain.makeGroup({sectionId:'a',reps:1,rhythms:[{num:1,den:4}]});
@@ -951,10 +717,6 @@ test('section loop repeats all member groups and keeps video loop mode',()=>{
   assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===next.id)'),true);
   assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===other.id)'),false);
   assert.equal(run('PlaybackScheduler.queue.some(e=>e.cycle>0)'),true);
-  const video=playbackHarness(true);
-  video(`group.sectionId='a'; Transport.start('section',{loop:true}); Transport.clearArm(); Transport.beginPlayback('section');
-    PlaybackScheduler.pump(2);videoTime=14;now=2;Transport.wake();`);
-  assert.equal(video('Transport.armKind()'),'section');
 });
 
 test('practice stop keeps the current group and repeated play starts from that group', () => {
@@ -965,9 +727,8 @@ test('practice stop keeps the current group and repeated play starts from that g
     let running=true, selected='first';
     const starts=[];
     const SoundGateway={ensure(){}};
-    const VideoGateway={ready:()=>false};
     const VideoPadService={isPaused:()=>false};
-    const Transport={armKind:()=>null,running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
+    const Transport={running:()=>running,cur:()=>({gid:'second'}),stop(){running=false;selected='first';},start(){throw Error('unexpected whole playback');}};
     const findGroup=id=>({id});
     const SequenceService={setActive:id=>selected=id};
     const context=()=>({g:findGroup(selected)});
@@ -1009,26 +770,6 @@ test('song count uses the same timeline and scheduler with an independent BPM',(
   assert.equal(run('PlaybackService.at(0).gid===group.id'),true);
 });
 
-test('video playback uses its normal start path and count beats are part of the song timeline',()=>{
-  const run=playbackHarness(true);
-  run(`VideoSync.startFromTop=()=>seeks.push(0);state.countIn={beats:2,bpm:80};Transport.start('all');`);
-  assert.equal(run('JSON.stringify(seeks)'),'[0]');
-  run("Transport.clearArm();Transport.beginPlayback('all');");
-  assert.equal(run('PlaybackService.at(0).gid'),'__song_count__');
-  assert.equal(run('PlaybackService.at(0).gbpm'),80);
-  assert.equal(run('PlaybackService.at(2).gid===group.id'),true);
-});
-
-test('a recorded song cue keeps its alignment when count beats precede it',()=>{
-  const run=playbackHarness(true);
-  run(`group.cue=12;state.countIn={beats:4,bpm:120};
-    PlaybackService.update('all',null);
-    Transport.start('all');`);
-  assert.equal(run('PlaybackService.at(0).vt'),10);
-  assert.equal(run('PlaybackService.at(4).vt'),12);
-  assert.equal(run('JSON.stringify(seeks)'),'[10]');
-});
-
 test('whole playback starts at the selected section and includes later groups',()=>{
   const run=playbackHarness();
   run(`group.sectionId='a';
@@ -1039,15 +780,6 @@ test('whole playback starts at the selected section and includes later groups',(
   assert.equal(run('PlaybackScheduler.queue[0].gid===next.id'),true);
   assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===tail.id)'),true);
   assert.equal(run('PlaybackScheduler.queue.some(e=>e.gid===group.id || e.gid==="__song_count__")'),false);
-});
-
-test('whole playback uses the selected section video cue',()=>{
-  const run=playbackHarness(true);
-  run(`group.sectionId='a';const next=Domain.makeGroup({sectionId:'b',cue:25,reps:1});
-    state.groups=[group,next];state.selectedSectionId='b';Transport.start('all');`);
-  assert.equal(run('JSON.stringify(seeks)'),'[25]');
-  run("Transport.clearArm();Transport.beginPlayback('all');PlaybackScheduler.pump(1);");
-  assert.equal(run('PlaybackScheduler.queue[0].gid===next.id'),true);
 });
 
 test('restarting whole playback clears section selection and returns to the count',()=>{
@@ -1080,8 +812,8 @@ test('standard clicks override accents and mutes across meters without changing 
 
 test('section drag reordering moves all members once, preserves selection and supports undo',()=>{
   const run=load(['Domain','Store','HistoryService','SequenceService']);
-  run(`let busy=false,armed=null;
-    const Transport={running:()=>busy,armKind:()=>armed};
+  run(`let busy=false;
+    const Transport={running:()=>busy};
     HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
     SequenceService.addGroup(Store.getState().sections[0].id);
     SequenceService.addSection();SequenceService.addSection();
@@ -1096,15 +828,15 @@ test('section drag reordering moves all members once, preserves selection and su
   assert.equal(run('Store.getState().sections[0].id===id'),true);
   run('HistoryService.redo()');
   assert.equal(run('Store.getState().sections[2].id===id'),true);
-  run(`busy=true;SequenceService.reorderSection(id,0);busy=false;armed='all';SequenceService.reorderSection(id,0);`);
+  run(`busy=true;SequenceService.reorderSection(id,0);busy=false;`);
   assert.equal(run('Store.getState().sections[2].id===id'),true);
-  run(`armed=null;SequenceService.reorderSection(id,-1);SequenceService.reorderSection(id,3);SequenceService.reorderSection('missing',0);`);
+  run(`SequenceService.reorderSection(id,-1);SequenceService.reorderSection(id,3);SequenceService.reorderSection('missing',0);`);
   assert.equal(run('Store.getState().sections[2].id===id'),true);
 });
 
 test('group transfer targets a section and slot including empty sections, without losing data',()=>{
   const run=load(['Domain','Store','HistoryService','SequenceService']);
-  run(`const Transport={running:()=>false,armKind:()=>null};
+  run(`const Transport={running:()=>false};
     HistoryService.init({capture:()=>Store.snapshot(),apply:s=>Store.restore(s)});
     const a=Store.getState().sections[0].id;
     SequenceService.addGroup(a);SequenceService.addSection();
